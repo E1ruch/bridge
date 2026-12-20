@@ -11,17 +11,19 @@ var bridge=Node3D.new()
 var beams=[]
 var cars=[]
 var mode="run"
-var money=800
+var money=1500
 var level=0
 var unlocked=0
+# Keep the original save indices, including the retired strength bonus in slot 2.
+const UPGRADE_PRICES={0:350,1:250,3:200}
+const UPGRADE_LIMIT=5
 var upgrades=[0,0,0,0]
 var records={}
 var traffic=0
 var stress=0.0
-var tool=1
-var start=-1
-var cursor=Vector2.ZERO
-var history=[]
+var work=preload("res://workshop.gd").new()
+var first_build=false
+var draft={}
 var failure_time=0.0
 var failed_pair=[]
 var failed_x=0.0
@@ -32,7 +34,7 @@ var splashed={}
 var notice=""
 var duration=0.0
 var autosave=0.0
-var saved_design=[]
+var saved_design={}
 var approved=true
 var missing=false
 var popup=0.0
@@ -56,7 +58,9 @@ func _ready():
 	camera.position=Vector3(0,10,50)
 	camera.look_at(Vector3(0,-.55,0))
 	add_child(bridge)
-	if not testing: restore()
+	if not testing:
+		first_build=true
+		restore()
 	load_level(level)
 	save()
 	hud=preload("res://hud.gd").new()
@@ -84,34 +88,44 @@ func load_level(index):
 	var data=records.get(str(level),{})
 	traffic=int(data.get("traffic",0))
 	approved=data.get("approved",true)
-	if data.has("bars"):
-		t.bars=[]
-		for b in data.bars: t.bars.append([int(b[0]),int(b[1]),int(b[2])])
+	if data.has("bars"): t.restore(data)
 	missing=data.get("missing",level>0)
-	if missing: approved=false
-	saved_design=t.bars.duplicate(true)
+	if first_build: t.blank()
+	if missing or first_build: approved=false
+	saved_design=t.snapshot()
+	work.reset_pointer()
 	cars.clear()
 	for i in 4:
 		var c=valley.car(i)
 		valley.add_child(c)
 		c.position=Vector3([-10,0,10,-20][i],.36,0)
 		cars.append(c)
-	rebuild()
 	mode="run"
+	rebuild()
 	stress=0
 	popup=0
 	if missing: challenge()
+	elif first_build or not draft.is_empty(): edit()
+	if not draft.is_empty():
+		t.restore(draft)
+		draft={}
+		rebuild()
 
 func challenge():
 	edit()
-	tool=2 if level>=2 else 1
+	work.tool=2 if level>=2 else 1
 	for i in range(level):
-		t.bars.remove_at(Truss.N+3*i)
+		var idx=Truss.N+3*i
+		t.bars.remove_at(idx)
+		t.health.remove_at(idx)
 	rebuild()
 	say("Ремонт • восстановите пропущенные балки",5)
 
 func remember():
-	records[str(level)]={"bars":saved_design,"traffic":traffic,"approved":approved,"missing":missing}
+	if mode!="edit": saved_design=t.snapshot()
+	var entry=saved_design.duplicate(true)
+	entry.merge({"traffic":traffic,"approved":approved,"missing":missing})
+	records[str(level)]=entry
 
 func rate():
 	return (30+level*10)*(1+upgrades[0])
@@ -122,7 +136,7 @@ func speed():
 func save():
 	if testing: return
 	remember()
-	var data={"low_quality":low_quality,"money":money,"level":level,"unlocked":unlocked,"upgrades":upgrades,"records":records,"time":int(Time.get_unix_time_from_system()),"running":approved and mode!="broken"}
+	var data={"first_build":first_build,"draft":t.snapshot() if mode=="edit" else {},"low_quality":low_quality,"money":money,"level":level,"unlocked":unlocked,"upgrades":upgrades,"records":records,"time":int(Time.get_unix_time_from_system()),"running":approved and mode!="broken"}
 	var file=FileAccess.open(SAVE+".tmp",FileAccess.WRITE)
 	if not file: return
 	file.store_string(JSON.stringify(data))
@@ -133,6 +147,8 @@ func restore():
 	if not FileAccess.file_exists(SAVE): return
 	var data=JSON.parse_string(FileAccess.get_file_as_string(SAVE))
 	if not data is Dictionary or not data.has_all(["records","time","upgrades","money","level","unlocked"]): return
+	first_build=data.get("first_build",false)
+	draft=data.get("draft",{})
 	low_quality=data.get("low_quality",false)
 	records=data.records
 	money=int(data.money)
@@ -176,9 +192,13 @@ func rebuild():
 	beams.clear()
 	for i in t.bars.size():
 		var b=t.bars[i]
+		if b[2]<0:
+			beams.append(null)
+			continue
 		var a=point(b[0])
 		var z=point(b[1])
 		var center=(a+z)*.5
+		if mode!="edit" and maxf(a.y,z.y)>0: center.z=-1.31
 		var m=part(center,Vector3(a.distance_to(z)-.12,.41,.38),"bc4b39","section")
 		if i>=Truss.N:
 			# Separate intersecting webs, including both diagonals in a custom truss.
@@ -196,30 +216,28 @@ func rebuild():
 			reflector.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			part(Vector3(center.x,.34,1.435),Vector3(Truss.STEP,.115,.19),"99a4a5")
 	for i in t.points.size():
-		var plate=part(point(i)+Vector3.BACK*.2,Vector3(.68,.6,.145),"7e3930" if level<2 else "3b536b","trim")
+		var node_pos=point(i)
+		if mode!="edit" and node_pos.y>0: node_pos.z=-1.31
+		if i<=Truss.N and mode=="edit" and not t.complete(): continue
+		var plate=part(node_pos+Vector3.BACK*.2,Vector3(.68,.6,.145),"7e3930" if level<2 else "3b536b","trim")
 		plate.material_override.metallic=.18
-		var bolt=part(point(i)+Vector3.BACK*.29,Vector3(.27,.15,.27),"d8c6ae","round")
+		var bolt=part(node_pos+Vector3.BACK*.29,Vector3(.27,.15,.27),"d8c6ae","round")
 		bolt.rotation.x=PI/2
 	t.prepare()
-	paint([])
+	if mode=="edit": work.update(t,12+level*3,1+.2*upgrades[2])
+	paint(work.forecast if mode=="edit" and work.heat else [])
 
 func paint(values):
 	for i in beams.size():
+		if beams[i]==null: continue
 		var color=Color(["ae794c","c8553d","7298ae"][t.bars[i][2]])
 		if values.size()>i:
+			if mode=="edit": color=Color("4fc49c")
 			color=color.lerp(Color("f3ab43"),smoothstep(.58,.85,values[i])).lerp(Color("f14237"),smoothstep(.88,1,values[i]))
 		beams[i].material_override.albedo_color=color
 
 func weights():
-	var w=[0,1,1,1,1,1,1,1,0]
-	for i in cars.size():
-		var u=(cars[i].position.x+15)/Truss.STEP
-		if u<0 or u>=Truss.N: continue
-		var j=int(u)
-		var mass=[2,12+level*3,4,2][i]
-		w[j]+=mass*(1-u+j)
-		w[j+1]+=mass*(u-j)
-	return w
+	return Truss.axle_loads(cars[1].position.x,12+level*3)
 
 func _process(dt):
 	if not hud: return
@@ -228,7 +246,12 @@ func _process(dt):
 	hud.queue_redraw()
 	if mode in ["pause","shop","map"]: return
 	valley.animate(dt,mini(2,traffic/6),mode=="edit")
-	if mode=="edit": return
+	if mode=="edit":
+		autosave+=dt
+		if autosave>=5:
+			save()
+			autosave=0
+		return
 	if mode=="broken":
 		advance_failure(dt)
 		return
@@ -236,8 +259,21 @@ func _process(dt):
 	stress=values.max() if t.stable else 1.5
 	paint(values)
 	if stress>1:
+		var idx=values.find(stress)
+		if idx>=Truss.N and t.bars.size()>2*t.points.size()-3:
+			var before=t.snapshot()
+			t.remove_bar(idx)
+			t.prepare()
+			if t.stable:
+				rebuild()
+				say("Балка сломалась. Нагрузка перешла на соседние балки")
+				save()
+				return
+			t.restore(before)
+			t.prepare()
 		begin_failure(values)
 		return
+	if approved: t.wear(values,dt)
 	valley.drive(speed()*dt)
 	for i in cars.size():
 		var c=cars[i]
@@ -274,7 +310,7 @@ func begin_failure(values):
 	failed_x=0
 	if not values.is_empty():
 		var idx=values.find(stress)
-		failed_pair=t.bars[idx].slice(0,2)
+		failed_pair=[t.points[t.bars[idx][0]],t.points[t.bars[idx][1]]]
 		failed_x=beams[idx].position.x
 		beams[idx].material_override.albedo_color=Color("ff1524")
 	for shadow in valley.shadows: shadow.hide()
@@ -305,8 +341,8 @@ func advance_failure(dt):
 
 func edit():
 	mode="edit"
-	history.clear()
-	start=-1
+	saved_design=t.snapshot()
+	work.begin(t)
 	duration=0
 	for c in cars: c.visible=false
 	rebuild()
@@ -318,117 +354,255 @@ func reset_cars():
 		var c=cars[i]
 		c.visible=true
 		c.rotation=Vector3.ZERO
-		c.position=Vector3([-5,-15,5,15][i],.36,0)
+		c.position=Vector3([15,-15,-5,5][i],.36,0)
 	stress=0
 	mode="run"
-
-func difference():
-	var old=t.bars
-	t.bars=saved_design
-	var before=t.cost()
-	t.bars=old
-	return maxi(0,t.cost()-before)
-
-func connect_points(a,b):
-	start=-1
-	if not t.valid(a,b):
-		say("Выберите соседние узлы фермы")
-		return
-	var idx=t.find_bar(a,b)
-	if tool==3 and idx<0: return
-	history.append(t.bars.duplicate(true))
-	if tool==3: t.bars.remove_at(idx)
-	elif idx>=0: t.bars[idx][2]=tool
-	else: t.bars.append([a,b,tool])
+	work.reset_pointer()
 	rebuild()
 
 func action(id):
-	start=-1
+	var idx=work.selected
+	work.reset_pointer()
 	duration=0
 	match id:
 		"edit": edit()
 		"run":
+			if not t.complete():
+				say("Соедините берега дорогой")
+				return
 			if not t.stable:
 				say("Мост неустойчив. Соедините узлы треугольниками")
 				return
-			var price=difference()
+			var price=work.total
 			if price>money:
 				say("Не хватает %d монет"%(price-money))
 				return
+			first_build=false
 			missing=false
 			money-=price
-			saved_design=t.bars.duplicate(true)
+			saved_design=t.snapshot()
 			approved=false
 			reset_cars()
 			say("Испытание • пропустите грузовик",3)
 			save()
 		"cancel":
+			if first_build: return
 			if missing:
 				load_level(level-1)
-				return
-			t.bars=saved_design.duplicate(true)
-			rebuild()
-			reset_cars()
+			else:
+				t.restore(saved_design)
+				reset_cars()
+			save()
 		"undo":
-			if history.size(): t.bars=history.pop_back()
+			if work.history.size(): t.restore(work.history.pop_back())
 			rebuild()
-		"clear":
-			history.append(t.bars.duplicate(true))
-			t.bars.resize(Truss.N)
+		"clear","template":
+			work.remember(t)
+			if id=="clear": t.blank()
+			else:
+				t=base_design()
+				for i in t.bars.size(): work.set_material(t,i,t.bars[i][2])
 			rebuild()
+		"heat":
+			work.heat=not work.heat
+			rebuild()
+		"dismiss": pass
+		"upgrade","fix","remove":
+			if idx<0 or idx>=t.bars.size(): return
+			var mat=t.bars[idx][2]
+			if id=="upgrade" and mat>=2: return
+			if id=="fix" and t.health[idx]>=1.: return
+			work.remember(t)
+			if id=="remove": t.remove_bar(idx)
+			elif id=="fix": t.health[idx]=1.
+			else: work.set_material(t,idx,mat+1)
+			rebuild()
+			if id!="remove" and work.total>money:
+				var shortage=work.total-money
+				t.restore(work.history.pop_back())
+				rebuild()
+				say("Не хватает %d монет"%shortage)
+			if id!="remove": work.selected=idx
 		"repair":
 			# Recover a viable starting design even if the player spent everything.
 			t=base_design()
-			saved_design=t.bars.duplicate(true)
-			rebuild()
+			saved_design=t.snapshot()
 			reset_cars()
 			save()
-		"pause","shop","map": mode=id
+		"pause","map": mode=id
+		"shop":
+			mode="shop"
+			hud.hits.clear()
+			hud.queue_redraw()
+			hud.shop.open()
 		"quality":
 			low_quality=not low_quality
 			apply_quality()
 			save()
-		"close": mode="run"
+		"close":
+			if mode=="shop": hud.shop.close()
+			mode="run"
 		_:
-			var idx=int(id.substr(1))
-			if id[0]=="t": tool=idx
+			idx=int(id.substr(1))
+			if id[0]=="t": work.tool=idx
 			if id[0]=="m" and idx<=unlocked:
 				remember()
 				load_level(idx)
 				save()
-			if id[0]=="u" and upgrades[idx]<5:
+			if id[0]=="u" and mode=="shop" and UPGRADE_PRICES.has(idx) and upgrades[idx]<UPGRADE_LIMIT:
 				var p=upgrade_cost(idx)
-				if money>=p:
-					money-=p
-					upgrades[idx]+=1
-					save()
-				else: say("Не хватает %d монет"%(p-money))
+				if money<p:
+					hud.shop.feedback(idx,p-money)
+					return
+				money-=p
+				upgrades[idx]+=1
+				hud.shop.feedback(idx,0)
+				save()
 
 func upgrade_cost(i):
-	return [350,250,300,200][i]*(1<<upgrades[i])
-
-func nearest(pos):
-	for i in t.points.size():
-		if camera.unproject_position(point(i)).distance_to(pos)<34: return i
-	return -1
+	return UPGRADE_PRICES[i]*(1<<upgrades[i])
 
 func _unhandled_input(e):
-	if e is InputEventMouseMotion: cursor=e.position
+	if mode=="shop": return
+	if e is InputEventMouseMotion: work.cursor=e.position
 	if not e is InputEventMouseButton or e.button_index!=MOUSE_BUTTON_LEFT: return
-	cursor=e.position
 	if e.pressed:
 		for id in hud.hits:
-			if hud.hits[id].has_point(cursor):
+			if hud.hits[id].has_point(e.position):
 				action(id)
+				hud.hits.clear()
 				return
-	if mode!="edit": return
-	var i=nearest(cursor)
-	if i<0:
-		if e.pressed: start=-1
-	elif start>=0 and start!=i: connect_points(start,i)
-	elif e.pressed: start=i
+		if mode=="run":
+			var index=work.hit(self,e.position)
+			if index>=0:
+				edit()
+				work.selected=index
+				hud.hits.clear()
+				return
+	if mode=="edit": work.pointer(self,e.position,e.pressed)
+
+func check_redundancy():
+	load_level(0)
+	t=Truss.new()
+	t.bars.append([3,13,1])
+	t.health.append(1.)
+	t.bars[21][2]=0
+	for j in range(31):
+		if j!=21: t.bars[j][2]=2
+	t.bars[31][2]=2
+	t.health[21]=.1
+	rebuild()
+	_process(.016)
+	assert(t.stable and mode=="run" and t.bars.size()==31 and t.find_bar(12,13)<0)
+	for i in 400: _process(.05)
+	assert(mode=="run" and t.stable)
+	print("REDISTRIBUTION PASS")
+
+func check_workshop():
+	first_build=true
+	records.clear()
+	load_level(0)
+	assert(mode=="edit" and not t.complete())
+	var a=work.project(camera,t.points[0])
+	var b=work.project(camera,t.points[8])
+	work.pointer(self,a,true)
+	work.pointer(self,b,false)
+	assert(t.complete() and not t.stable and work.total==360)
+	action("run")
+	assert(mode=="edit" and money==1500)
+	# Build a top truss from empty grid points using actual two-tap controls.
+	for i in 8:
+		var top=Vector2(-15+(i+.5)*Truss.STEP,Truss.DEPTH)
+		var anchors=[t.points[i],t.points[i+1]]
+		if i>0: anchors.append(top-Vector2(Truss.STEP,0))
+		for target in anchors:
+			for p in [top,target]:
+				var pos=work.project(camera,p)
+				work.pointer(self,pos,true)
+				work.pointer(self,pos,false)
+	assert(t.points.size()==17 and t.stable and work.total==1395)
+	var draft_state=JSON.parse_string(JSON.stringify(t.snapshot()))
+	action("clear")
+	assert(t.points.size()==9 and not t.complete())
+	action("undo")
+	assert(t.stable and t.points[9].y>0)
+	t.restore(draft_state)
+	rebuild()
+	assert(t.stable and work.total==1395)
+	var midpoint=work.project(camera,(t.points[0]+t.points[9])/2)
+	work.pointer(self,midpoint,true)
+	work.pointer(self,midpoint,false)
+	assert(work.selected==8)
+	action("remove")
+	action("t0")
+	work.pointer(self,a,true)
+	work.pointer(self,work.project(camera,t.points[9]),false)
+	assert(t.stable and work.total==1370)
+	var index=t.find_bar(0,9)
+	work.pointer(self,midpoint,true)
+	work.pointer(self,midpoint,false)
+	assert(work.selected==index)
+	money=1370
+	action("upgrade")
+	assert(t.bars[index][2]==0 and work.total==1370)
+	money=1500
+	action("upgrade")
+	assert(t.bars[index][2]==1 and work.total==1395)
+	action("run")
+	assert(mode=="run" and money==105)
+	for i in 320: _process(.05)
+	assert(approved and mode=="run")
+	remember()
+	records=JSON.parse_string(JSON.stringify(records))
+	load_level(0)
+	assert(t.points[9].y>0 and t.stable)
+	t.health[8]=.7
+	action("edit")
+	work.selected=8
+	var funds=money
+	action("fix")
+	assert(work.total>0 and t.health[8]==1.)
+	action("cancel")
+	assert(is_equal_approx(t.health[8],.7) and money==funds)
+	action("edit")
+	work.selected=8
+	action("upgrade")
+	assert(work.total==35)
+	action("run")
+	assert(money==funds-35)
+	var legacy=Truss.new()
+	legacy.restore({"bars":Truss.new().bars})
+	legacy.prepare()
+	assert(legacy.stable and legacy.health.size()==31)
+	print("WORKSHOP PASS")
+
+func check_shop():
+	var balance=money
+	var previous=upgrades.duplicate()
+	money=2480
+	upgrades=[2,1,1,1]
+	action("shop")
+	assert(hud.shop.visible and hud.shop.buttons.keys()==[-1,0,1,3])
+	action("u2")
+	assert(upgrades==[2,1,1,1] and money==2480)
+	action("u0")
+	assert(upgrades[0]==3 and money==1080)
+	action("u0")
+	assert(money==1080 and upgrades[0]==3 and hud.shop.shortage==1720)
+	action("u1")
+	action("u3")
+	assert(money==180 and upgrades==[3,2,1,2])
+	money=9000
+	for i in 3: action("u0")
+	assert(money==600 and upgrades[0]==5 and hud.shop.buttons[0].disabled)
+	action("close")
+	assert(mode=="run" and not hud.shop.visible)
+	money=balance
+	upgrades=previous
+	print("SHOP PASS")
 
 func smoke():
+	check_shop()
 	assert(t.stable)
 	assert(valley.wheels.size()==9 and valley.shadows.size()==4)
 	valley.drive(.25)
@@ -475,8 +649,8 @@ func smoke():
 	valley.phase=0
 	valley.animate(0,0)
 	action("edit")
-	tool=3
-	connect_points(0,9)
+	work.selected=8
+	action("remove")
 	assert(not t.stable)
 	action("run")
 	assert(mode=="edit")
@@ -494,11 +668,12 @@ func smoke():
 	action("map")
 	action("m1")
 	assert(level==1 and mode=="edit" and not t.stable)
-	connect_points(0,9)
+	work.connect_grid(t,t.points[0],t.points[9])
+	rebuild()
 	action("run")
 	assert(mode=="run")
 	action("edit")
-	tool=0
+	work.tool=0
 	for i in range(8,t.bars.size()): t.bars[i][2]=0
 	rebuild()
 	action("run")
@@ -507,7 +682,7 @@ func smoke():
 	advance_failure(2.5)
 	assert(not splashed.is_empty())
 	action("edit")
-	assert(t.find_bar(failed_pair[0],failed_pair[1])>=0)
+	assert(t.find_bar(t.points.find(failed_pair[0]),t.points.find(failed_pair[1]))>=0)
 	action("cancel")
 	assert(failed_pair.is_empty() and valley.shadows[0].visible)
 	for i in 450: _process(.016)
@@ -517,10 +692,14 @@ func smoke():
 	for region in range(2,6):
 		load_level(region)
 		assert(mode=="edit")
-		for b in saved_design:
-			if t.find_bar(b[0],b[1])<0: connect_points(b[0],b[1])
+		for b in saved_design.bars:
+			if t.find_bar(b[0],b[1])<0: work.connect_grid(t,t.points[b[0]],t.points[b[1]])
+		rebuild()
 		action("run")
 		for i in 500: _process(.05)
 		assert(mode=="run" and approved and traffic>0)
+	money=1500
+	check_workshop()
+	check_redundancy()
 	print("GAME PASS")
 	get_tree().quit()

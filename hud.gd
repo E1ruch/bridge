@@ -7,12 +7,15 @@ const GREEN=Color("97dcbb")
 const LIGHT=Color("c8d9dd")
 var font=FontVariation.new()
 var styles={}
+var shop=preload("res://upgrade_shop.gd").new()
 
 func _ready():
 	font.base_font=ThemeDB.fallback_font
 	font.variation_embolden=.33
 	mouse_filter=MOUSE_FILTER_IGNORE
 	size=Vector2(1280,720)
+	shop.game=game
+	add_child(shop)
 
 func panel(rect,c=NAVY,r=18):
 	var key=[c,r]
@@ -90,13 +93,16 @@ func btn(id,x,y,w,msg,active=false,h=62,sz=21):
 func _draw():
 	hits.clear()
 	var g=game
+	if g.mode=="shop": return
 	if g.mode=="edit":
 		draw_rect(Rect2(0,0,1280,720),Color(.02,.08,.19,.32))
 	panel(Rect2(24,22,318,56),NAVY,25)
 	coin(Vector2(55,49))
 	label(75,58,115,str(g.money),23)
 	draw_line(Vector2(196,36),Vector2(196,64),Color("4a6070"),2)
-	label(201,57,131,"+%d / мин"%int(g.rate()*g.speed()*6),18,GREEN)
+	if g.mode=="edit":
+		label(201,57,131,"−%d"%g.work.total,20,GOLD)
+	else: label(201,57,131,"+%d / мин"%int(g.rate()*g.speed()*6),18,GREEN)
 	var place=g.NAMES[g.level]
 	var width=font.get_string_size(place,HORIZONTAL_ALIGNMENT_LEFT,-1,22).x+88
 	panel(Rect2(640-width*.5,22,width,56),NAVY,25)
@@ -123,35 +129,12 @@ func _draw():
 			coin(Vector2(1087,y+22))
 			label(1104,y+31,84,"+%d"%g.reward,21,GOLD)
 	elif g.mode=="edit":
-		if g.failed_pair.size()==2:
-			var a=g.failed_pair[0]
-			var b=g.failed_pair[1]
-			var p1=g.camera.unproject_position(g.point(a))
-			var p2=g.camera.unproject_position(g.point(b))
-			draw_line(p1,p2,Color("ffcf5c"),22,true)
-			draw_line(p1,p2,NAVY,13,true)
-			var idx=g.t.find_bar(a,b)
-			if idx>=0: draw_line(p1,p2,g.beams[idx].material_override.albedo_color,9,true)
-			panel(Rect2(326,189,628,48))
-			var tip="Усильте секцию диагональю" if max(a,b)<=8 else "Усильте отмеченную балку"
-			label(326,220,628,tip+"  •  %d%% нагрузки"%g.failed_percent,20,GOLD)
-		for i in g.t.points.size():
-			var p=g.camera.unproject_position(g.point(i))
-			draw_circle(p,16,NAVY,true,-1,true)
-			draw_circle(p,11,GOLD if i==g.start else Color.WHITE,true,-1,true)
-			if i==g.start: draw_line(p,g.cursor,GOLD,4,true)
-		btn("cancel",1096,22,160,"Отмена")
-		panel(Rect2(270,121,740,52))
-		label(270,154,740,"Соедините два узла   •   Баланс после стройки   %d"%(g.money-g.difference()),21)
-		for i in 4:
-			btn("t"+str(i),22+i*187,625,177,["Дерево  20","Сталь  45","Сплав  80","Ластик"][i],i==g.tool)
-		btn("undo",774,625,125,"Назад")
-		btn("clear",910,625,145,"Очистить")
-		btn("run",1066,625,192,"Испытать",true)
+		draw_workshop()
 	elif g.mode=="broken":
 		if g.failure_time<.75 and g.failed_pair.size()==2:
-			for i in g.failed_pair:
-				var pos=g.camera.unproject_position(g.point(i))
+			var depth=-1.31 if maxf(g.failed_pair[0].y,g.failed_pair[1].y)>0 else 1.31
+			for p in g.failed_pair:
+				var pos=g.camera.unproject_position(Vector3(p.x,p.y,depth))
 				draw_arc(pos,21,0,TAU,32,GOLD,4,true)
 		if g.failure_time>2.0:
 			panel(Rect2(345,225,590,244))
@@ -162,12 +145,7 @@ func _draw():
 	else:
 		draw_rect(Rect2(0,0,1280,720),Color(.01,.04,.12,.55))
 		panel(Rect2(295,105,690,510),Color("243956"),28)
-		label(295,169,690,{"shop":"Улучшения","map":"Регионы","pause":"Пауза"}[g.mode],34)
-		if g.mode=="shop":
-			for i in 4:
-				var y=196+i*79
-				label(305,y+37,420,["Тариф +100% от базы","Скорость +0,55 м/с","Прочность +20%","Офлайн +1 час"][i]+"   ·   %d/5"%g.upgrades[i],19)
-				btn("u"+str(i),728,y,216,str(g.upgrade_cost(i))+" монет" if g.upgrades[i]<5 else "Максимум",g.upgrades[i]<5)
+		label(295,169,690,{"map":"Регионы","pause":"Пауза"}[g.mode],34)
 		if g.mode=="map":
 			for i in 6:
 				btn("m"+str(i),320+i%2*330,210+int(i/2)*93,308,g.NAMES[i] if i<=g.unlocked else "Закрыто  ·  %d"%(i+1),i==g.level)
@@ -178,5 +156,106 @@ func _draw():
 				label(300,258+i*65,680,["Каждая машина приносит монеты.","В стройке соединяйте узлы треугольниками.","Жёлтые балки близки к пределу нагрузки."][i],22)
 		btn("close",490,531,300,"Продолжить",true)
 	if g.duration>0:
-		panel(Rect2(280,539,720,54))
-		label(280,574,720,g.notice,21,GOLD)
+		var y=95 if g.mode=="edit" else 539
+		panel(Rect2(230,y,820,54))
+		label(230,y+35,820,g.notice,21,GOLD)
+
+func draw_workshop():
+	var g=game
+	var w=g.work
+	var t=g.t
+	var origin=w.project(g.camera,Vector2.ZERO)
+	var scale=w.project(g.camera,t.GRID)-origin
+	var faint=Color(.95,.98,1.,.47)
+	for row in range(-4,4):
+		for col in range(-8,9):
+			if row==0: continue
+			var dot=origin+Vector2(col,row)*scale
+			draw_circle(dot,3.8,Color(.02,.12,.17,.4),true,-1,true)
+			draw_circle(dot,2.4,faint,true,-1,true)
+	for i in t.N:
+		if t.bars[i][2]<0:
+			draw_dashed_line(origin+Vector2((i-4)*2*scale.x,0),origin+Vector2((i-3)*2*scale.x,0),faint,4,11)
+	var hint="Соедините золотые опоры или нажмите «Схема» для быстрого старта"
+	if t.complete():
+		hint="Соедините точки треугольниками  ·  Нажмите на балку для улучшения"
+		if t.stable:
+			hint="Прогноз нагрузки  %d%%   ·   Остаток  %d   ·   Коснитесь балки для улучшения"%[ceili(w.forecast.max()*100),g.money-w.total]
+	if g.failed_pair.size()==2:
+		var a=g.failed_pair[0]
+		var b=g.failed_pair[1]
+		var idx=t.find_bar(t.points.find(a),t.points.find(b))
+		if idx>=0 and t.bars[idx][2]>=0:
+			draw_outline(idx,Color("ff9463"))
+			hint="Место отказа  ·  %d%% нагрузки в прошлом испытании"%g.failed_percent
+	if w.selected>=0: draw_outline(w.selected,GOLD)
+	var anchor=w.anchor
+	if w.down!=w.NONE and w.down.distance_to(w.cursor)>=13:
+		anchor=w.grid_point(g.camera,w.down)
+	if anchor!=w.NONE:
+		var p=w.project(g.camera,anchor)
+		var dest=w.grid_point(g.camera,w.cursor)
+		if dest!=w.NONE and anchor!=dest:
+			var q=w.project(g.camera,dest)
+			var road=anchor.y==0 and dest.y==0
+			var ok=road or (anchor.distance_to(dest)<=7 and anchor.y*dest.y>=0)
+			draw_dashed_line(p,q,GREEN if ok else Color.SALMON,6,12)
+			draw_circle(q,11,GREEN if ok else Color.SALMON)
+			hint="Дорога  ·  %.1f м"%anchor.distance_to(dest) if road else "Балка  ·  %.1f м  /  7 м"%anchor.distance_to(dest)
+		else: hint="Выберите вторую точку"
+		draw_circle(p,12,GOLD)
+	for i in t.points.size():
+		var p=w.project(g.camera,t.points[i])
+		var edge=i==0 or i==t.N
+		draw_circle(p,16 if edge else 12,NAVY,true,-1,true)
+		draw_circle(p,11 if edge else 7,GOLD if edge or anchor==t.points[i] else Color.WHITE,true,-1,true)
+	if g.duration<=0:
+		panel(Rect2(206,95,868,54))
+		label(206,130,868,hint,19,GOLD if g.money<w.total else LIGHT)
+	btn("heat",858,22,131,"Нагрузка",w.heat,56,18)
+	btn("template",1000,22,126,"Схема",false,56,19)
+	if not g.first_build: btn("cancel",1137,22,119,"Отмена",false,56,19)
+	for i in 4:
+		btn("t"+str(i),22+i*174,625,164,["Дерево  20","Сталь  45","Сплав  80","Ластик"][i],i==w.tool,68,20)
+	btn("undo",718,625,120,"Назад",false,68)
+	btn("clear",848,625,141,"Очистить",false,68)
+	btn("run",1000,625,258,"Испытать  ·  %d"%w.total,true,68,21)
+	if w.selected>=0: draw_inspector(w.selected)
+
+func draw_outline(i,color):
+	var b=game.t.bars[i]
+	var p=game.work.project(game.camera,game.t.points[b[0]])
+	var q=game.work.project(game.camera,game.t.points[b[1]])
+	draw_line(p,q,color,23,true)
+	draw_line(p,q,NAVY,16,true)
+	draw_line(p,q,game.beams[i].material_override.albedo_color,11,true)
+
+func draw_inspector(i):
+	var g=game
+	var t=g.t
+	var b=t.bars[i]
+	var mat=b[2]
+	var p=t.points[b[0]]
+	var q=t.points[b[1]]
+	var x=846 if p.x+q.x<0 else 28
+	var y=177
+	panel(Rect2(x,y,406,402),Color("23394c"),24)
+	label(x+10,y+44,317,("Секция дороги" if i<t.N else "Балка")+"  ·  "+t.LABEL[mat],22)
+	btn("dismiss",x+337,y+12,55,"×",false,52,30)
+	var estimated="—"
+	if t.stable: estimated="%d%%"%ceili(g.work.forecast[i]*100.)
+	label(x,y+94,406,"Длина  %.2f м     •     Нагрузка  %s"%[p.distance_to(q),estimated],19,LIGHT)
+	label(x,y+132,406,"Состояние   %d%%"%floori(t.health[i]*100.),20)
+	var bar=Rect2(x+25,y+149,356,10)
+	draw_style_box(bar_style(Color("42586a")),bar)
+	bar.size.x*=t.health[i]
+	draw_style_box(bar_style(GREEN if t.health[i]>.6 else GOLD),bar)
+	if mat<2:
+		var next=t.LABEL[mat+1]
+		var price=g.work.charge(t,i,mat+1,1.)-g.work.charge(t,i,mat,t.health[i])
+		btn("upgrade",x+21,y+181,364,"Улучшить  →  %s  ·  %d"%[next,price],true,64,20)
+	else: label(x,y+221,406,"Максимальный уровень",20,GREEN)
+	if t.repair_cost(i)>0:
+		btn("fix",x+21,y+257,364,"Ремонт  ·  %d"%t.repair_cost(i),false,58,20)
+	else: label(x,y+292,406,"Ремонт не требуется",19,LIGHT)
+	btn("remove",x+21,y+327,364,"Демонтировать",false,56,19)

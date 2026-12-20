@@ -4,6 +4,10 @@ extends RefCounted
 const N = 8
 const STEP = 3.75
 const DEPTH = 3.15
+const GRID = Vector2(STEP/2., DEPTH/2.)
+const MAX_NODES = 42
+const MAX_BARS = 88
+const LABEL = ["Дерево", "Сталь", "Сплав"]
 const PRICE = [20, 45, 80]
 const RIGIDITY = [1.0, 2.4, 3.8]
 const LIMIT = [25.0, 48.0, 92.0]
@@ -11,6 +15,7 @@ var points: Array[Vector2] = []
 var bars: Array = []
 var response = []
 var stable = false
+var health=[]
 
 func _init():
 	for i in N+1:
@@ -22,26 +27,101 @@ func _init():
 		bars.append([i,N+1+i,1])
 		bars.append([i+1,N+1+i,1])
 		if i: bars.append([N+i,N+1+i,1])
+	health.resize(bars.size())
+	health.fill(1.)
 
-func valid(a:int,b:int):
-	if a == b or a<0 or b<0 or a>=points.size() or b>=points.size(): return false
-	if max(a,b)<=N or points[a].distance_to(points[b])>7: return false
+func blank():
+	points.resize(N+1)
+	bars.resize(N)
+	health.resize(N)
+	for i in N:
+		bars[i]=[i,i+1,-1]
+		health[i]=1.
+
+func snapshot():
+	var coords=[]
+	for p in points: coords.append([p.x,p.y])
+	return {"points":coords,"bars":bars.duplicate(true),"health":health.duplicate()}
+
+func restore(data):
+	# Legacy saves used the default 17 joints and only stored the links.
+	points.clear()
+	bars.clear()
+	_init()
+	if data.has("points"):
+		points.clear()
+		for p in data.points: points.append(Vector2(p[0],p[1]))
+	bars.clear()
+	health.clear()
+	for i in data.bars.size():
+		var b=data.bars[i]
+		bars.append([int(b[0]),int(b[1]),int(b[2])])
+		health.append(clampf(data.health[i],0.,1.) if data.has("health") else 1.)
+
+func complete():
+	for i in N:
+		if bars[i][2]<0: return false
 	return true
+
+func remove_bar(i):
+	if i<N:
+		bars[i][2]=-1
+		health[i]=1.
+		return
+	bars.remove_at(i)
+	health.remove_at(i)
+	# Drop unreferenced custom joints so they don't leave zero stiffness rows.
+	for j in range(points.size()-1,N,-1):
+		var used=false
+		for b in bars:
+			if j==b[0] or j==b[1]:
+				used=true
+				break
+		if used: continue
+		points.remove_at(j)
+		for b in bars:
+			if b[0]>j: b[0]-=1
+			if b[1]>j: b[1]-=1
+
+const OFFSETS=[-10.,0.,10.,20.]
+
+static func axle_loads(truck_x,truck_mass):
+	var weights=[0.,1.,1.,1.,1.,1.,1.,1.,0.]
+	var masses=[2,truck_mass,4,2]
+	for i in OFFSETS.size():
+		var x=wrapf(truck_x+OFFSETS[i],-20.,20.)
+		var u=(x+15.)/STEP
+		if u<0 or u>=N: continue
+		var j=int(u)
+		weights[j]+=masses[i]*(1-u+j)
+		weights[j+1]+=masses[i]*(u-j)
+	return weights
 
 func find_bar(a,b):
 	for i in bars.size():
 		if ((bars[i][0]==a and bars[i][1]==b) or (bars[i][1]==a and bars[i][0]==b)): return i
 	return -1
 
-func cost():
-	var total = 0
-	for i in range(N,bars.size()): total+=PRICE[bars[i][2]]
-	return total
+func key(i):
+	var b=bars[i]
+	var p=points[b[0]]
+	var q=points[b[1]]
+	return [p,q] if p<q else [q,p]
+
+func repair_cost(i):
+	return ceili((1.-health[i])*PRICE[bars[i][2]]*.6)
+
+func wear(loads_now,dt):
+	for i in bars.size():
+		var stress=loads_now[i]
+		if stress<.50: continue
+		health[i]=maxf(.05,health[i]-dt*(.00035+.006*smoothstep(.55,1.,stress)))
 
 # Factor once per edit, solving all unit vertical loads together.
 func prepare():
 	stable=false
 	response.clear()
+	if not complete() or bars.size()<2*points.size()-3: return
 	var size=points.size()*2
 	var matrix=[]
 	for i in size:
@@ -90,5 +170,5 @@ func loads(weights,boost):
 	for i in bars.size():
 		var f=0.0
 		for j in N+1: f+=response[i][j]*weights[j]
-		result.append(abs(f)/(LIMIT[bars[i][2]]*boost))
+		result.append(abs(f)/(LIMIT[bars[i][2]]*boost*(.40+.60*health[i])))
 	return result
