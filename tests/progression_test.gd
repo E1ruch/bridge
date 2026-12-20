@@ -17,7 +17,7 @@ func _initialize() -> void:
 	call_deferred("run_all")
 
 func run_all() -> void:
-	for name in ["awards","workshop","unlock","transport","flow_recovery","placement","migration","campaign","pause_menu","main_menu"]:
+	for name in ["awards","workshop","unlock","transport","flow_recovery","placement","migration","campaign","pause_menu","main_menu","road_events"]:
 		if await call(name)!=true: check(false,"Interrupted "+name)
 		if is_instance_valid(g): g.free()
 		for suffix in ["",".tmp",".bak"]:
@@ -229,7 +229,10 @@ func campaign() -> bool:
 		var total:int=g.work.total
 		g.action("run")
 		var steps:=0
+		g.road_event.rng.seed=31+region
 		while not g.completed and steps<3200 and g.mode=="run":
+			if g.road_event.PROTECTION.has(g.road_event.kind) and not g.road_event.accepted:
+				g.action("accept_event")
 			g._process(.05)
 			steps+=1
 		print("Region ",region+1," | cost ",total," | upgrades ",count," | seconds ",steps*.05," | balance ",g.money)
@@ -387,4 +390,106 @@ func flow_recovery() -> bool:
 	var before:int=g.traffic
 	for frame in 750: g._process(.05)
 	check(g.mode=="run" and g.traffic==before+10,"one full rush cycle")
+	return true
+
+func road_events() -> bool:
+	start()
+	g.action("template")
+	g.money=5000
+	for i in g.t.bars.size(): g.t.bars[i][2]=2
+	g.rebuild()
+	g.progress.xp=200
+	g.action("run")
+	g.completed=true
+	g.admitted=2
+	var e=g.road_event
+	e.rng.seed=83
+	for step in 601: g._process(.05)
+	check(e.kind!="" and e.remaining>11.8,"first warning after 30 seconds")
+	g.action("pause")
+	var remaining=e.remaining
+	g._process(10.)
+	check(e.remaining==remaining,"pause freezes warning")
+	g.hud.menu.back()
+	g.action("edit")
+	g._process(5.)
+	check(e.remaining==remaining,"workshop freezes warning")
+	g.action("cancel")
+	e.warn(g,"cargo")
+	check(e.peak>0 and not e.accepted,"load estimate before consent")
+	g.action("skip_event")
+	check(e.kind=="" and e.remaining>=30. and e.remaining<=60. and not e.available(g).has("cargo"),"cooldown excludes last event")
+	e.warn(g,"convoy")
+	var amount=g.money
+	g._process(12.1)
+	check(e.kind=="" and g.money>=amount,"ignored convoy skipped")
+	for name in ["convoy","cargo","ambulance"]:
+		e.warn(g,name)
+		g.action("accept_event")
+		g.action("edit")
+		check(e.accepted and g.work.forecast.max()<1.,"forecast "+name)
+		g.action("cancel")
+		for i in 241: g._process(.05)
+		check(e.in_transit() and e.slots.size()==(3 if name=="convoy" else 1),"dispatch "+name)
+		for slot_id in e.slots:
+			check(g.cars[slot_id].get_meta("event","")==name and is_equal_approx(g.masses[slot_id],e.special_mass(0)),"model and load "+name)
+		if name=="convoy":
+			g.save()
+			var phase=g.road_phase
+			g.free()
+			start()
+			e=g.road_event
+			check(e.in_transit() and e.slots.size()==3 and is_equal_approx(g.road_phase,phase),"convoy survives reload")
+		var before=g.money
+		var reward=e.bonus
+		var count=g.traffic
+		for i in 1200:
+			g._process(.05)
+			if not e.in_transit(): break
+		check(g.mode=="run" and e.kind=="" and g.money==before+(g.traffic-count)*g.rate()+reward,"exact reward "+name)
+	e.warn(g,"peak")
+	var normal=g.speed()
+	g.action("accept_event")
+	g._process(12.1)
+	check(g.speed()==2.*normal,"peak throughput")
+	g._process(16.1)
+	check(g.speed()==normal and e.kind=="","peak ends")
+	e.warn(g,"rain")
+	g._process(12.1)
+	g._process(2.)
+	check(g.valley.rain.emitting,"storm visible")
+	e.reset()
+	e.warn(g,"incident")
+	amount=g.money
+	g.save_blocked=true
+	g.action("accept_event")
+	check(not e.accepted and g.money==amount,"refund on save failure")
+	g.save_blocked=false
+	g.action("accept_event")
+	g.action("accept_event")
+	e.tick(g,12.1)
+	check(g.money==amount-10 and e.kind=="","single protection charge")
+	e.warn(g,"incident")
+	var weakest=g.t.health.min()
+	e.tick(g,12.1)
+	check(is_equal_approx(g.t.health.min(),weakest-.12),"unattended incident")
+	e.warn(g,"flood")
+	var health=g.t.health.duplicate()
+	g._process(12.1)
+	g._process(2.)
+	check(g.valley.water.position.y> -3. and g.t.health[8]<health[8],"flood damages submerged supports")
+	g._process(14.1)
+	check(e.kind=="" and is_equal_approx(g.valley.water.position.y,-7.3),"water recedes")
+	e.warn(g,"flood")
+	g.money=0
+	g.action("accept_event")
+	check(not e.accepted and g.money==0,"cannot overdraw for protection")
+	g.money=100
+	g.action("accept_event")
+	health=g.t.health.duplicate()
+	e.tick(g,12.1)
+	e.tick(g,5.)
+	check(g.t.health==health,"flood protection")
+	g.begin_failure(g.t.loads(g.weights(),1.))
+	check(e.kind=="" and e.slots.is_empty(),"collapse clears event")
 	return true

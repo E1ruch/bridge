@@ -4,6 +4,8 @@ const Truss=preload("res://truss.gd")
 const SAVE="user://bridge_v1.json"
 const Progress=preload("res://progression.gd")
 var progress=Progress.new()
+const RoadEvents=preload("res://road_events.gd")
+var road_event=RoadEvents.new()
 var admitted:=0
 var rush:=false
 var road_phase:=-15.
@@ -110,20 +112,24 @@ func fleet_load(tier:int) -> Array:
 		for i in loads.size(): loads[i]*=1.24
 	return loads
 
-func set_fleet(tier:int) -> void:
+func set_fleet(tier:int,phase:float=-15.) -> void:
 	for car in cars:
 		car.hide()
 		car.queue_free()
 	cars.clear()
 	valley.wheels.clear()
 	valley.shadows.clear()
-	road_phase=-15.
+	road_phase=phase
 	flow_tier=tier
 	desired_fleet=Progress.kinds(tier)
 	fleet=desired_fleet.duplicate()
 	masses=fleet_load(tier)
 	for i in fleet.size():
-		var car=valley.car(fleet[i],i%4)
+		var tag=road_event.special(i)
+		if tag!="":
+			fleet[i]=road_event.vehicle
+			masses[i]=road_event.special_mass(level)
+		var car=valley.car(fleet[i],i%4,tag)
 		valley.add_child(car)
 		car.position=Vector3(Truss.road_x(road_phase,i,rush),.36,0)
 		cars.append(car)
@@ -136,13 +142,16 @@ func update_flow() -> void:
 		say("На маршруте • "+Progress.NAMES[tier],3.)
 	# Never change the model or weight of a vehicle in sight.
 	for i in fleet.size():
-		if fleet[i]==desired_fleet[i] or cars[i].position.x> -20.: continue
+		if cars[i].position.x> -20.: continue
+		var tag=road_event.special(i)
+		var wanted=road_event.vehicle if tag!="" else desired_fleet[i]
+		if fleet[i]==wanted and cars[i].get_meta("event","")==tag: continue
 		var old=cars[i]
 		valley.wheels=valley.wheels.filter(func(w): return w.get_parent()!=old)
 		valley.shadows=valley.shadows.filter(func(s): return s.get_parent()!=old)
-		fleet[i]=desired_fleet[i]
-		masses[i]=Progress.MASS[fleet[i]]*(1.24 if level==5 else 1.)
-		var car=valley.car(fleet[i],i%4)
+		fleet[i]=wanted
+		masses[i]=road_event.special_mass(level) if tag!="" else Progress.MASS[wanted]*(1.24 if level==5 else 1.)
+		var car=valley.car(fleet[i],i%4,tag)
 		car.position=old.position
 		valley.add_child(car)
 		cars[i]=car
@@ -211,7 +220,10 @@ func load_level(index):
 	saved_design=t.snapshot()
 	work.reset_pointer()
 	admitted=clampi(int(data.get("admitted",0)),0,Progress.unlocked(progress.xp))
-	set_fleet(Progress.unlocked(progress.xp))
+	road_event=RoadEvents.new()
+	var event_data:Dictionary=data.get("event",{})
+	road_event.restore(event_data)
+	set_fleet(Progress.unlocked(progress.xp),event_data.get("phase",-15.) if road_event.kind!="" else -15.)
 	if data.has("failure"):
 		var failure=data.failure
 		failed_percent=int(failure.percent)
@@ -243,6 +255,7 @@ func challenge():
 func remember():
 	if mode!="edit": saved_design=t.snapshot()
 	var entry=saved_design.duplicate(true)
+	entry.event=road_event.snapshot(road_phase)
 	entry.merge({"rush":rush,"completed":completed,"admitted":admitted,"traffic":traffic,"approved":approved,"missing":missing})
 	if not failed_pair.is_empty() and mode in ["edit","broken"]:
 		var coords=[]
@@ -269,7 +282,7 @@ func check_goal() -> void:
 	save()
 
 func speed():
-	return 2.4+.28*upgrades[1]
+	return (2.4+.28*upgrades[1])*(2. if road_event.active and road_event.kind=="peak" else 1.)
 
 func save() -> bool:
 	if testing: return true
@@ -446,7 +459,11 @@ func rebuild():
 		projected.restore(progress.snapshot())
 		projected.commit(level,t,work.baseline)
 		planning_tier=maxi(target(),Progress.unlocked(projected.xp))
-		work.update(t,fleet_load(planning_tier),1.)
+		var projected_load=fleet_load(planning_tier)
+		if road_event.accepted: road_event.forecast(self,projected_load,work.rush)
+		work.update(t,projected_load,1.)
+	elif mode=="run":
+		road_event.refresh_peak(self)
 	paint(work.forecast if mode=="edit" and work.heat else [])
 
 func paint(values):
@@ -502,7 +519,8 @@ func _process(dt):
 	hud.queue_redraw()
 	if mode in ["shop","map"]: return
 	hud.xp.advance(dt)
-	valley.animate(dt,mini(2,traffic/6),mode=="edit")
+	if mode=="run": road_event.tick(self,dt)
+	valley.animate(dt,mini(2,traffic/6),mode=="edit",road_event.intensity("rain"),road_event.intensity("flood"))
 	if mode=="edit":
 		autosave+=dt
 		if autosave>=5:
@@ -543,7 +561,9 @@ func drive_step(dt:float) -> void:
 			t.prepare()
 		begin_failure(values)
 		return
-	if approved: t.wear(values,dt*(1.-.14*upgrades[5]))
+	if approved:
+		var wear_scale=3. if road_event.active and road_event.kind=="rain" and not road_event.accepted else 1.
+		t.wear(values,dt*(1.-.14*upgrades[5])*wear_scale)
 	var distance:float=speed()*dt
 	valley.drive(distance)
 	road_phase=wrapf(road_phase+distance,20.-Truss.route_length(rush),20.)
@@ -559,6 +579,7 @@ func drive_step(dt:float) -> void:
 			traffic+=1
 			popup=1.25
 			check_goal()
+			road_event.crossed(self,i)
 
 func clear_failure():
 	recovery_credit=0
@@ -568,6 +589,7 @@ func clear_failure():
 
 func begin_failure(values):
 	clear_failure()
+	if road_event.kind!="": road_event.reset()
 	mode="broken"
 	approved=false
 	failure_time=0
@@ -623,7 +645,7 @@ func edit():
 
 func reset_cars():
 	clear_failure()
-	set_fleet(Progress.unlocked(progress.xp))
+	set_fleet(Progress.unlocked(progress.xp),road_phase if road_event.kind!="" else -15.)
 	stress=0
 	mode="run"
 	work.reset_pointer()
@@ -637,6 +659,8 @@ func action(id):
 	work.reset_pointer()
 	duration=0
 	match id:
+		"accept_event","skip_event":
+			if mode=="run": road_event.respond(self,id=="accept_event")
 		"quick":
 			if mode!="run" or idx<0: return
 			var mat:int=t.bars[idx][2]
@@ -719,6 +743,9 @@ func action(id):
 				for i in t.bars.size(): work.set_material(t,i,t.bars[i][2])
 			rebuild()
 		"flow":
+			if road_event.in_transit():
+				say("Дождитесь проезда спецтранспорта")
+				return
 			work.rush=not work.rush
 			rebuild()
 		"heat":

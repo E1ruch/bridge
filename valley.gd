@@ -216,6 +216,7 @@ func build(level):
 	water=MeshInstance3D.new()
 	var plane=PlaneMesh.new()
 	plane.size=Vector2(45,67)
+	plane.subdivide_depth=32
 	water.mesh=plane
 	water.position=Vector3(0,-7.3,1)
 	var mat=ShaderMaterial.new()
@@ -266,14 +267,17 @@ func drive(distance):
 	for wheel in wheels:
 		wheel.rotation.z-=distance/wheel.position.y
 
-func animate(dt,stage,editing=false):
+func animate(dt,stage,editing=false,rain_level:=0.,flood:=0.):
 	phase+=dt
-	render_time(phase,stage,editing,phase)
+	render_time(phase,stage,editing,phase,rain_level,flood)
 
-func render_time(clock:float,stage:int,editing:bool,solar_time:float) -> void:
+func render_time(clock:float,stage:int,editing:bool,solar_time:float,rain_level:=0.,flood:=0.) -> void:
 	# Closed course, with orientation and wake following the tangent.
 	var turn=clock*.18-.29
 	boat.position=Vector3(7.8*sin(turn),-7.15+.032*sin(clock*2.3),-7.9+5.25*cos(turn))
+	water.position.y=-7.3+4.4*flood
+	water.material_override.set_shader_parameter("rise",4.4*flood)
+	boat.position.y+=4.4*flood
 	boat.rotation.y=atan2(7.8*cos(turn),-5.25*sin(turn))
 	boat.rotation.z=.034*sin(clock*2.1)
 	water.material_override.set_shader_parameter("clock",clock)
@@ -284,6 +288,7 @@ func render_time(clock:float,stage:int,editing:bool,solar_time:float) -> void:
 	var twilight=4*daylight*(1-daylight)
 	var cycle=fmod(clock,85)
 	var storm=smoothstep(66.,71.,cycle)*(1.-smoothstep(80.,85.,cycle))
+	storm=maxf(storm,maxf(rain_level,flood*.8))
 	var sun_u=air.update_sky(solar_time,daylight,twilight,storm,editing)
 	water.material_override.set_shader_parameter("sun_u",sun_u)
 	water.material_override.set_shader_parameter("glow",twilight*(1.-storm))
@@ -300,8 +305,20 @@ func render_time(clock:float,stage:int,editing:bool,solar_time:float) -> void:
 	lamps.emission_energy_multiplier=.08+windows.emission_energy_multiplier
 	for i in town.size(): town[i].visible=i<=stage
 
-func car(type,slot=0):
-	return Models.vehicle(self,type,slot)
+func car(type,slot=0,tag:=""):
+	var vehicle=Models.vehicle(self,type,slot)
+	if tag!="":
+		vehicle.set_meta("event",tag)
+		if tag=="ambulance":
+			put("box",Vector3(-.6,1.22,.74),Vector3(.56,.14,.05),"e93742")
+			put("box",Vector3(-.6,1.22,.74),Vector3(.14,.56,.05),"e93742")
+			put("box",Vector3(.8,1.82,0),Vector3(.36,.21,1.05),"2698fe")
+		else:
+			var y:float=[1.54,1.85,2.38,2.38,2.38,2.38][type]
+			put("box",Vector3(0,y,0),Vector3(.75,.23,.7),"ffb22b")
+			put("lamp",Vector3(0,y+.18,0),Vector3(.4,.14,.4),"ffda71")
+		flush(vehicle)
+	return vehicle
 
 func splash(x):
 	var burst=CPUParticles3D.new()

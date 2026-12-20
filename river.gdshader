@@ -6,6 +6,7 @@ uniform float glow;
 uniform float clock;
 uniform float daylight;
 uniform float storm;
+uniform float rise;
 uniform vec2 boat;
 uniform float turn;
 uniform sampler2D flow_map : repeat_enable, filter_linear_mipmap;
@@ -13,6 +14,8 @@ varying vec2 world;
 
 void vertex() {
 	world = (MODEL_MATRIX * vec4(VERTEX,1.0)).xz;
+	// Keep the distant town above the waterline in the compressed valley perspective.
+	VERTEX.y -= rise * (1.0 - smoothstep(-24.0, -13.0, world.y));
 }
 
 void fragment() {

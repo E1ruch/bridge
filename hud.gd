@@ -145,9 +145,10 @@ func _draw():
 		btn("edit",542,618,92,"",true,76)
 		btn("shop",646,618,92,"",false,76)
 		btn("map",1164,618,92,"",g.completed,76)
+		if g.road_event.kind!="": draw_event(g.road_event)
 		if g.work.selected>=0: draw_inspector(g.work.selected)
 		if g.popup>0:
-			var y=212+g.popup*21
+			var y=233+g.popup*21
 			panel(Rect2(1060,y,139,47),NAVY,23)
 			coin(Vector2(1087,y+22))
 			label(1104,y+31,84,"+%d"%g.reward,21,GOLD)
@@ -177,6 +178,43 @@ func _draw():
 		var y=95 if g.mode=="edit" else 539
 		panel(Rect2(230,y,820,54))
 		label(230,y+35,820,g.notice,21,GOLD)
+
+func draw_event(event) -> void:
+	var hazard:bool=event.PROTECTION.has(event.kind)
+	var pending:bool=not event.active and not event.accepted
+	if event.kind=="incident" and pending:
+		var weak:int=game.t.health.find(game.t.health.min())
+		draw_outline(weak,Color("ff966e"))
+	var accent:Color=GOLD if pending else GREEN
+	if hazard and not event.accepted: accent=Color("ffaf85")
+	var x:=882
+	var width:=374
+	panel(Rect2(x,90,width,144 if pending else 108),NAVY,20)
+	var title:String=event.TITLES[event.kind]
+	label(x+13,120,257,title,20,accent)
+	var timer:="В пути" if event.in_transit() else "%d с"%ceili(event.remaining)
+	label(x+275,120,85,timer,19)
+	var detail:String=event.detail()
+	if event.bonus>0: detail+="  ·  +%d"%event.bonus
+	if hazard and event.accepted: detail="Бригада на месте"
+	if event.peak>0 and not event.active:
+		detail+="  ·  пик %d%%"%event.peak
+	label(x+6,147,width-12,detail,17,Color("ffaf85") if event.peak>100 and not event.active else LIGHT)
+	if pending:
+		var ratio:float=clampf(event.remaining/event.WARNING,0.,1.)
+		draw_line(Vector2(x+18,158),Vector2(x+width-18,158),Color("405b6e"),4,true)
+		draw_line(Vector2(x+18,158),Vector2(x+18+(width-36)*ratio,158),accent,4,true)
+		if hazard:
+			btn("accept_event",x+13,169,width-26,"Вызвать бригаду  ·  %d"%event.PROTECTION[event.kind],true,53,18)
+		else:
+			btn("skip_event",x+13,169,135,"Пропустить",false,53,17)
+			btn("accept_event",x+158,169,203,"Принять",true,53,18)
+	else:
+		var status:="Скоро начнётся" if not event.active else "Событие началось"
+		if event.in_transit(): status="Осталось машин: %d"%event.slots.size()
+		elif event.accepted and hazard: status="Повреждения предотвращены"
+		elif event.accepted and not event.active: status="Принято  ·  Проверьте мост"
+		label(x+6,178,width-12,status,16,accent)
 
 func draw_workshop():
 	var g=game
@@ -235,6 +273,9 @@ func draw_workshop():
 		draw_circle(p,16 if edge else 12,NAVY,true,-1,true)
 		draw_circle(p,11 if edge else 7,GOLD if edge or anchor==t.points[i] else Color.WHITE,true,-1,true)
 	if w.tool==4: hint="Ремонт  ·  Коснитесь изношенной секции"
+	if g.road_event.kind!="":
+		panel(Rect2(24,163,318,48))
+		label(24,195,318,g.road_event.TITLES[g.road_event.kind]+"  ·  Пауза",17,GOLD)
 	if g.recovery_credit>0:
 		panel(Rect2(24,163,318,48))
 		label(24,195,318,"Резерв на ремонт  +%d"%g.recovery_credit,18,GREEN)
