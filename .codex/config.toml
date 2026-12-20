@@ -1,0 +1,5 @@
+[mcp_servers.godot]
+command = "/usr/local/bin/node"
+args = ["/Users/bezuglov_vg/Library/Application Support/bridge-godot-mcp/0.1.1/node_modules/@coding-solo/godot-mcp/build/index.js"]
+[mcp_servers.godot.env]
+GODOT_PATH = "/Users/bezuglov_vg/Downloads/Godot.app/Contents/MacOS/Godot"
