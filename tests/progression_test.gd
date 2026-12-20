@@ -17,7 +17,7 @@ func _initialize() -> void:
 	call_deferred("run_all")
 
 func run_all() -> void:
-	for name in ["awards","workshop","unlock","transport","placement","migration","campaign"]:
+	for name in ["awards","workshop","unlock","transport","flow_recovery","placement","migration","campaign","pause_menu","main_menu"]:
 		if await call(name)!=true: check(false,"Interrupted "+name)
 		if is_instance_valid(g): g.free()
 		for suffix in ["",".tmp",".bak"]:
@@ -25,11 +25,12 @@ func run_all() -> void:
 	print("Progression: %d passed, %d failed"%[passed,failed])
 	quit(1 if failed>0 else 0)
 
-func start() -> void:
+func start(enter_game:=true) -> void:
 	g=Game.new()
 	g.save_path=slot
 	root.add_child(g)
 	g.set_process(false)
+	if enter_game: g.hud.menu.choose("resume" if g.has_session else "restart")
 
 func prepare_wood() -> void:
 	start()
@@ -68,7 +69,7 @@ func awards() -> bool:
 func workshop() -> bool:
 	prepare_wood()
 	g.progress.xp=35
-	check(g.fleet==[0,0,0,0] and g.masses==[2.,2.,2.,2.],"only cars on level 1")
+	check(g.fleet.count(0)==10 and g.masses.count(2.)==10,"only cars on level 1")
 	g.action("upgrade")
 	g.action("undo")
 	check(g.progress.xp==35 and g.hud.xp.labels.is_empty(),"undo")
@@ -102,7 +103,7 @@ func workshop() -> bool:
 	check(g.approved and g.money>75,"first crossing pays")
 	g.edit()
 	g.action("run")
-	check(g.progress.xp==45 and g.hud.xp.labels.is_empty(),"unchanged trial")
+	check(g.progress.xp==45 and g.hud.xp.labels.is_empty(),"unchanged reopening")
 	return true
 
 func unlock() -> bool:
@@ -112,34 +113,35 @@ func unlock() -> bool:
 	g.action("run")
 	g._process(.4)
 	await process_frame
-	check(g.progress.xp==105 and g.offer_available(),"unlock and carry")
+	check(g.progress.xp==105 and g.flow_tier==1,"unlock and carry")
 	check(g.hud.xp.shown(105)==Vector2i(1,100),"level fills to 100 before change")
 	g.hud.xp.advance(.27)
 	check(g.hud.xp.shown(105)==Vector2i(2,5),"animated carry")
 	g.free()
 	start()
 	check(g.progress.xp==105 and g.money==1475 and g.hud.xp.labels.is_empty(),"restart during animation")
-	check(g.hud.xp.shown(105)==Vector2i(2,5) and g.admitted==0,"level 2 waiting")
-	for i in 300: g._process(.05)
-	await process_frame
-	await process_frame
-	check(g.fleet==[0,0,0,0] and g.hud.hits.has("test_vehicle"),"manual consent")
-	g.action("test_vehicle")
-	check(g.trial==1 and g.admitted==0 and g.masses[1]==4.,"trial in progress")
-	for i in 300: g._process(.05)
-	check(g.admitted==0 and g.trial==-1 and g.unlocked==0,"stock bridge fails minibus")
-	g.work.selected=21
-	var balance=g.money
-	g.action("quick")
-	check(g.mode=="run" and g.money==balance-35 and g.t.bars[21][2]==2,"inline reinforcement")
-	g.action("test_vehicle")
-	for i in 300: g._process(.05)
-	check(g.admitted==1 and g.trial==-1,"minibus approved")
+	check(g.hud.xp.shown(105)==Vector2i(2,5) and g.flow_tier==1,"level 2 live")
+	check(g.fleet.has(1) and not g.hud.hits.has("test_vehicle"),"automatic minibus")
+	var original=g.t.snapshot()
+	for i in 300:
+		g._process(.05)
+		if g.mode=="broken": break
+	check(g.mode=="broken" and g.failed_percent>100,"stock bridge collapses")
+	g.advance_failure(2.5)
+	check(not g.splashed.is_empty(),"debris reaches water")
 	g.free()
 	start()
-	check(g.admitted==1 and g.fleet[1]==1,"approval persisted")
+	check(g.mode=="edit" and g.t.bars==original.bars and g.failed_pair.size()==2,"recover saved plan")
+	g.work.selected=21
+	g.action("upgrade")
+	g.action("run")
+	for i in 330: g._process(.05)
+	check(g.admitted==1 and g.mode=="run","reinforced bridge passes")
+	g.free()
+	start()
+	check(g.admitted==1 and g.fleet[1]==1,"crossing persisted")
 	g.load_level(1)
-	check(g.admitted==0 and g.progress.xp==115 and g.hud.xp.labels.is_empty(),"map transition")
+	check(g.admitted==0 and g.flow_tier==1 and g.progress.xp==115,"map transition")
 	return true
 
 func transport() -> bool:
@@ -155,30 +157,17 @@ func transport() -> bool:
 		if state.y==100 and not filled.has(state.x): filled.append(state.x)
 		g.hud.xp.advance(.01)
 	check(filled==[1,2,3] and g.hud.xp.shown(305)==Vector2i(4,5),"multiple animated thresholds")
-	g.progress.xp=900
-	g.approved=true
-	for i in 5:
-		g.start_trial()
-		check(g.trial==i+1 and g.fleet[1]==i+1,"next vehicle")
-		for frame in 270:
+	for bar in g.t.bars: bar[2]=2
+	g.rebuild()
+	for tier in range(1,6):
+		g.progress.xp=(Progress.LEVELS[tier]-1)*100
+		var counts=[]
+		for frame in 950:
 			g._process(.05)
-			if g.trial<0: break
-		if g.admitted!=i+1:
-			# Heavier vehicles need an upgraded bridge.
-			for bar in g.t.bars: bar[2]=2
-			g.rebuild()
-			g.start_trial()
-			for frame in 270: g._process(.05)
-		check(g.admitted==i+1 and g.trial<0,"completed drive %d"%(i+1))
-	check(not g.offer_available(),"no further unlock")
-	g.admitted=4
-	g.set_fleet(4)
-	g.start_trial()
-	g.cars[1].position.x=0.
-	g.t.bars[21][2]=0
-	g.t.health[21]=.05
-	g._process(.02)
-	check(g.mode=="run" and g.trial==-1 and g.admitted==4 and g.fleet[1]==4,"overloaded trial reverts")
+			counts.append(g.flow_info()[0])
+		check(g.mode=="run" and g.admitted==tier and g.fleet==Progress.kinds(tier),"automatic class %d"%tier)
+		check(counts.min()==1 and counts.max()==5,"varied traffic")
+		check(g.valley.shadows.size()==g.cars.size(),"no stale vehicle visuals")
 	return true
 
 func placement() -> bool:
@@ -241,8 +230,6 @@ func campaign() -> bool:
 		g.action("run")
 		var steps:=0
 		while not g.completed and steps<3200 and g.mode=="run":
-			if g.offer_available() and g.approved and g.next_vehicle()==g.target():
-				g.action("test_vehicle")
 			g._process(.05)
 			steps+=1
 		print("Region ",region+1," | cost ",total," | upgrades ",count," | seconds ",steps*.05," | balance ",g.money)
@@ -254,3 +241,150 @@ func campaign() -> bool:
 		g.action("close")
 	return true
 
+
+func pause_menu() -> bool:
+	start()
+	g.action("template")
+	g.action("pause")
+	var menu=g.hud.menu
+	check(menu.visible and g.mode=="edit","pause over draft")
+	menu.choose("settings")
+	for setting in ["quality","hints","motion"]: menu.choose(setting)
+	g.navigate_back()
+	menu.choose("save")
+	check(not menu.failed and menu.page=="home","manual save")
+	g.free()
+	start()
+	menu=g.hud.menu
+	check(g.mode=="edit" and g.t.stable and g.work.total==1395,"draft recovery")
+	check(g.low_quality and not g.show_hints and not g.ui_motion,"settings persisted")
+	g.action("run")
+	g.navigate_back()
+	var pos:Vector3=g.cars[1].position
+	g._process(10.)
+	check(menu.visible and g.cars[1].position==pos and g.traffic==0,"paused traffic")
+	menu.choose("restart")
+	menu.choose("back")
+	check(g.progress.xp==115 and g.money==105,"cancel reset")
+	g.save_blocked=true
+	for page in ["exit","restart"]:
+		menu.choose(page)
+		menu.choose("confirm")
+		check(menu.failed and g.money==105 and g.progress.xp==115,"blocked "+page)
+		menu.back()
+	g.save_blocked=false
+	menu.choose("restart")
+	menu.choose("confirm")
+	check(not menu.visible and g.first_build and g.mode=="edit" and not g.t.complete(),"fresh game")
+	g.free()
+	start()
+	check(g.progress.xp==0 and g.money==1500 and g.unlocked==0 and g.first_build,"new game persisted")
+	check(g.low_quality and not g.show_hints and not g.ui_motion,"reset preserves preferences")
+	return true
+
+func main_menu() -> bool:
+	start(false)
+	var menu=g.hud.menu
+	check(menu.visible and menu.page=="main" and menu.buttons.resume.disabled,"fresh title")
+	var preview=g.title_scene
+	check(not g.bridge.visible and preview.cars.size()==5 and not g.t.complete(),"display bridge over empty draft")
+	var first_x:float=preview.cars[0].position.x
+	var wheel:float=preview.wheels[0].rotation.z
+	g._process(.1)
+	check(preview.cars[0].position.x>first_x and preview.wheels[0].rotation.z!=wheel,"preview driving")
+	g._process(6.9)
+	check(g.valley.water.material_override.get_shader_parameter("glow")>.9,"title sunset")
+	g._process(8.)
+	check(g.valley.windows.emission_energy_multiplier>1. and g.valley.sun.light_energy<.1,"title night")
+	g._process(45.)
+	check(g.valley.windows.emission_energy_multiplier==0 and g.valley.phase==0,"title sunrise independent of gameplay")
+	menu.choose("settings")
+	menu.choose("hints")
+	g.navigate_back()
+	check(menu.page=="main" and not g.show_hints,"settings return to title")
+	g.free()
+	start(false)
+	menu=g.hud.menu
+	check(not g.has_session and not g.show_hints,"preferences alone do not start a game")
+	menu.choose("restart")
+	check(not menu.visible and g.has_session and g.mode=="edit","first game")
+	check(g.title_scene==null and g.bridge.visible and not g.cars[0].visible,"restore empty workshop")
+	g.action("template")
+	g.action("pause")
+	g.save_blocked=true
+	menu.choose("main")
+	check(menu.page=="home" and menu.failed,"failed save keeps pause open")
+	g.save_blocked=false
+	menu.choose("main")
+	check(menu.visible and menu.page=="main" and not menu.buttons.resume.disabled,"pause to title")
+	menu.choose("restart")
+	g.navigate_back()
+	check(menu.page=="main" and g.work.total==1395,"cancel reset from title")
+	g.free()
+	start(false)
+	menu=g.hud.menu
+	check(menu.page=="main" and g.t.stable and g.work.total==1395,"title restores draft")
+	g.navigate_back()
+	check(menu.page=="exit","back prompts exit from title")
+	menu.choose("back")
+	menu.choose("resume")
+	check(not menu.visible and g.mode=="edit","continue draft")
+	g.action("run")
+	g.action("pause")
+	menu.choose("main")
+	var pos:Vector3=g.cars[1].position
+	var balance:int=g.money
+	var design:Dictionary=g.t.snapshot()
+	g._process(15.)
+	check(g.money==balance and g.t.snapshot()==design and not g.cars[1].visible,"no income or wear during preview")
+	check(g.cars[1].position==pos and g.traffic==0,"title freezes traffic")
+	menu.choose("resume")
+	check(g.bridge.visible and g.cars[1].visible and g.valley.wheels.size()==20 and g.valley.windows.emission_energy_multiplier==0,"restore fleet and daylight")
+	g._process(.05)
+	check(g.cars[1].position!=pos,"resume traffic")
+	return true
+
+func flow_recovery() -> bool:
+	start()
+	g.action("template")
+	var normal:float=g.work.forecast.max()
+	g.action("flow")
+	check(g.work.rush and g.work.forecast.max()>normal,"rush forecast increases")
+	g.save()
+	g.free()
+	start()
+	check(g.work.rush and not g.rush,"draft spacing persisted separately")
+	g.action("run")
+	check(g.rush and g.mode=="run","commit rush")
+	for frame in 400:
+		g._process(.05)
+		if g.mode=="broken": break
+	check(g.mode=="broken" and g.failed_pair.size()==2,"rush collapse")
+	g.money=0
+	var points:int=g.progress.xp
+	var count:int=g.traffic
+	g._process(3.3)
+	check(g.mode=="edit" and g.work.rush and g.money==0 and g.recovery_credit>=35,"emergency construction reserve")
+	g.action("flow")
+	g.work.selected=21
+	g.action("upgrade")
+	check(g.work.forecast.max()<1. and g.build_cost()==0,"affordable recovery")
+	g.action("run")
+	check(g.mode=="run" and g.money==0 and g.recovery_credit==0 and g.progress.xp>=points and g.traffic==count,"no payout or reset after repair")
+	for frame in 950: g._process(.05)
+	check(g.mode=="run" and g.traffic>count,"safe following cycle")
+	g.action("edit")
+	g.action("flow")
+	for i in g.t.bars.size():
+		if g.work.forecast[i]>.96:
+			g.work.selected=i
+			g.action("upgrade")
+	check(g.work.forecast.max()<=1.,"rush reinforcement")
+	g.action("run")
+	g.free()
+	start()
+	check(g.rush and g.mode=="run","rush restored")
+	var before:int=g.traffic
+	for frame in 750: g._process(.05)
+	check(g.mode=="run" and g.traffic==before+10,"one full rush cycle")
+	return true

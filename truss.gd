@@ -83,12 +83,25 @@ func remove_bar(i):
 			if b[0]>j: b[0]-=1
 			if b[1]>j: b[1]-=1
 
-const OFFSETS=[-10.,0.,10.,20.]
+# One lane, two platoons and an isolated vehicle. The gaps are in metres.
+const OFFSETS=[10.,0.,-10.,-20.,-38.,-60.,-67.,-74.,-81.,-88.]
+const RUSH_OFFSETS=[8.,0.,-8.,-16.,-31.,-47.,-54.,-61.5,-69.,-76.]
+const ROUTE:=110.
+const RUSH_ROUTE:=90.
 
-static func axle_loads(lead_x:float,masses:Array):
+static func route_length(rush:bool) -> float:
+	return RUSH_ROUTE if rush else ROUTE
+
+static func spacing(rush:bool) -> Array:
+	return RUSH_OFFSETS if rush else OFFSETS
+
+static func road_x(lead_x:float, slot:int,rush:=false) -> float:
+	return wrapf(lead_x+spacing(rush)[slot],20.-route_length(rush),20.)
+
+static func axle_loads(lead_x:float,masses:Array,rush:=false):
 	var weights=[0.,1.,1.,1.,1.,1.,1.,1.,0.]
 	for i in OFFSETS.size():
-		var x=wrapf(lead_x+OFFSETS[i],-20.,20.)
+		var x=road_x(lead_x,i,rush)
 		var u=(x+15.)/STEP
 		if u<0 or u>=N: continue
 		var j=int(u)

@@ -85,7 +85,8 @@ static func shape(kind):
 			triangle(st,a,c,d)
 	return st.commit()
 
-static func vehicle(world,type,slot=0):
+static func vehicle(world,type,slot=0,fleet=null):
+	if fleet==null: fleet=world
 	var car=Node3D.new()
 	var truck=type==4
 	var van=type==1
@@ -159,14 +160,14 @@ static func vehicle(world,type,slot=0):
 	shadow.position.y=.019
 	shadow.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	car.add_child(shadow)
-	world.shadows.append(shadow)
+	fleet.shadows.append(shadow)
 	var axles=[-1.86,-.87,1.65] if truck else [-length*.32,length*.32]
 	if type==5: axles=[-2.95,-1.98,1.38,2.95]
 	for x in axles:
 		var wheel=Node3D.new()
 		car.add_child(wheel)
 		wheel.position=Vector3(x,radius,0)
-		world.wheels.append(wheel)
+		fleet.wheels.append(wheel)
 		for side in [-1,1]:
 			for k in 3:
 				var diameter=radius*[2.,1.24,.48][k]

@@ -8,6 +8,7 @@ const LIGHT=Color("c8d9dd")
 var font=FontVariation.new()
 var styles={}
 var xp=preload("res://experience_hud.gd").new()
+var menu=preload("res://pause_menu.gd").new()
 var shop=preload("res://upgrade_shop.gd").new()
 
 func _ready():
@@ -17,6 +18,8 @@ func _ready():
 	size=Vector2(1280,720)
 	shop.game=game
 	add_child(shop)
+	menu.game=game
+	add_child(menu)
 
 func panel(rect,c=NAVY,r=18):
 	var key=[c,r]
@@ -102,7 +105,7 @@ func btn(id,x,y,w,msg,active=false,h=62,sz=21):
 func _draw():
 	hits.clear()
 	var g=game
-	if g.mode=="shop": return
+	if menu.visible or g.mode=="shop": return
 	if g.mode=="edit":
 		draw_rect(Rect2(0,0,1280,720),Color(.02,.08,.19,.32))
 	panel(Rect2(24,22,318,56),NAVY,25)
@@ -110,8 +113,8 @@ func _draw():
 	label(75,58,115,str(g.money),23)
 	draw_line(Vector2(196,36),Vector2(196,64),Color("4a6070"),2)
 	if g.mode=="edit":
-		label(201,57,131,"−%d"%g.work.total,20,GOLD)
-	else: label(201,57,131,"+%d / мин"%int(g.rate()*g.speed()*6),18,GREEN)
+		label(201,57,131,"−%d"%g.build_cost(),20,GOLD)
+	else: label(201,57,131,"+%d / мин"%int(g.rate()*g.speed()*60*g.Truss.OFFSETS.size()/g.Truss.route_length(g.rush)),18,GREEN)
 	if g.mode in ["run","broken"]:
 		xp.draw_header(self)
 		xp.draw_effect(self)
@@ -126,7 +129,12 @@ func _draw():
 		panel(Rect2(956,22,225,56),NAVY,25)
 		xp.vehicle_icon(self,Vector2(1005,46),g.target(),false)
 		label(1047,57,127,"%d / %d"%[mini(g.traffic,g.GOALS[g.level]),g.GOALS[g.level]] if not g.completed else "Готово",20,GREEN if g.completed else GOLD)
+		var flow=g.flow_info()
+		panel(Rect2(24,91,318,60),NAVY,20)
+		xp.vehicle_icon(self,Vector2(70,118),flow[3],false,.75)
+		label(108,128,222,("Группа ×%d"%flow[1] if flow[1]>1 else "Одна машина")+"  ·  %d с"%flow[2],18,GOLD if flow[1]>=3 else LIGHT)
 		panel(Rect2(24,618,277,76))
+		label(92,648,99,"Авто  %d"%flow[0],17,LIGHT)
 		symbol("heat",Vector2(73,641),LIGHT)
 		label(191,649,92,"%d%%"%int(g.stress*100),22,GOLD if g.stress>.72 else GREEN)
 		var bar=Rect2(47,662,231,11)
@@ -146,29 +154,24 @@ func _draw():
 	elif g.mode=="edit":
 		draw_workshop()
 	elif g.mode=="broken":
+		btn("pause",1196,22,60,"",false,56)
 		if g.failure_time<.75 and g.failed_pair.size()==2:
 			var depth=-1.31 if maxf(g.failed_pair[0].y,g.failed_pair[1].y)>0 else 1.31
 			for p in g.failed_pair:
 				var pos=g.camera.unproject_position(Vector3(p.x,p.y,depth))
 				draw_arc(pos,21,0,TAU,32,GOLD,4,true)
-		if g.failure_time>2.0:
-			panel(Rect2(345,225,590,244))
-			label(345,286,590,"Мост не выдержал",34)
-			label(345,328,590,"Пиковая нагрузка  %d%%  •  Проверьте балки"%g.failed_percent,20,LIGHT)
-			btn("edit",371,372,251,"Перестроить",true)
-			btn("repair",640,372,269,"Базовый мост")
+		if g.failure_time>.95:
+			panel(Rect2(347,143,586,117))
+			label(347,193,586,"Мост не выдержал",31)
+			label(347,234,586,"Нагрузка %d%%  ·  Возвращаемся к чертежу"%g.failed_percent,20,GOLD)
 	else:
 		draw_rect(Rect2(0,0,1280,720),Color(.01,.04,.12,.55))
 		panel(Rect2(295,105,690,510),Color("243956"),28)
-		label(295,169,690,{"map":"Регионы","pause":"Пауза"}[g.mode],34)
+		label(295,169,690,"Регионы",34)
 		if g.mode=="map":
 			for i in 6:
 				btn("m"+str(i),320+i%2*330,210+int(i/2)*93,308,g.NAMES[i] if i<=g.unlocked else "Закрыто  ·  %d"%(i+1),i==g.level)
-			label(300,505,680,"Цель • %d проездов и испытание • %s"%[g.GOALS[g.level],g.Progress.NAMES[g.target()]] if not g.completed else "Регион пройден",19,LIGHT)
-		if g.mode=="pause":
-			btn("quality",405,425,470,"Графика • экономная" if g.low_quality else "Графика • высокая",false,64)
-			for i in 3:
-				label(300,258+i*65,680,["Каждая машина приносит монеты.","В стройке соединяйте узлы треугольниками.","Жёлтые балки близки к пределу нагрузки."][i],22)
+			label(300,505,680,"Цель • %d проездов, включая • %s"%[g.GOALS[g.level],g.Progress.NAMES[g.target()]] if not g.completed else "Регион пройден",19,LIGHT)
 		btn("close",490,531,300,"Продолжить",true)
 	if g.duration>0:
 		var y=95 if g.mode=="edit" else 539
@@ -196,7 +199,7 @@ func draw_workshop():
 		hint="Соедините точки треугольниками  ·  Нажмите на балку для улучшения"
 		if t.stable:
 			var peak=ceili(w.forecast.max()*100)
-			hint="%s  ·  %d%%   ·   %s"%[g.Progress.NAMES[g.preview_tier()],peak,"Усильте отмеченные секции" if peak>100 else "Запас прочности достаточен"]
+			hint="%s  ·  Пик %d%%   ·   %s"%[g.Progress.NAMES[g.planning_tier],peak,"Усильте отмеченные секции" if peak>100 else "Запас прочности достаточен"]
 			for i in w.forecast.size():
 				if w.forecast[i]<=1.: continue
 				var bar=t.bars[i]
@@ -209,7 +212,7 @@ func draw_workshop():
 		var idx=t.find_bar(t.points.find(a),t.points.find(b))
 		if idx>=0 and t.bars[idx][2]>=0:
 			draw_outline(idx,Color("ff9463"))
-			hint="Место отказа  ·  %d%% нагрузки в прошлом испытании"%g.failed_percent
+			if not t.stable or w.forecast[idx]>1.: hint="Здесь произошёл обрыв  ·  %d%% нагрузки"%g.failed_percent
 	if w.selected>=0: draw_outline(w.selected,GOLD)
 	var anchor=w.anchor
 	if w.down!=w.NONE and w.down.distance_to(w.cursor)>=13:
@@ -232,18 +235,23 @@ func draw_workshop():
 		draw_circle(p,16 if edge else 12,NAVY,true,-1,true)
 		draw_circle(p,11 if edge else 7,GOLD if edge or anchor==t.points[i] else Color.WHITE,true,-1,true)
 	if w.tool==4: hint="Ремонт  ·  Коснитесь изношенной секции"
-	if g.duration<=0:
+	if g.recovery_credit>0:
+		panel(Rect2(24,163,318,48))
+		label(24,195,318,"Резерв на ремонт  +%d"%g.recovery_credit,18,GREEN)
+	if g.duration<=0 and (g.show_hints or not g.failed_pair.is_empty()):
 		panel(Rect2(206,95,868,54))
-		label(206,130,868,hint,19,GOLD if g.money<w.total else LIGHT)
-	btn("heat",923,22,65,"",w.heat,56,18)
-	btn("template",1000,22,126,"Схема",false,56,19)
-	if not g.first_build: btn("cancel",1137,22,65,"",false,56,19)
+		label(206,130,868,hint,19,GOLD if g.money<g.build_cost() else LIGHT)
+	btn("pause",1196,22,60,"",false,56)
+	btn("flow",24,91,170,"Плотный +22%" if w.rush else "Поток • обычный",w.rush,56,17)
+	btn("heat",900,22,65,"",w.heat,56,18)
+	btn("template",977,22,126,"Схема",false,56,19)
+	if not g.first_build and g.failed_pair.is_empty(): btn("cancel",1114,22,65,"",false,56,19)
 	for i in 4:
 		btn("t"+str(i),22+i*174,625,164,t.LABEL[i]+"  "+str(ceili(t.PRICE[i]*(1.-.08*g.upgrades[4]))) if i<3 else "Ластик",i==w.tool,68,20)
 	btn("service",714,625,62,"",w.tool==4,68)
 	btn("undo",783,625,60,"",false,68)
 	btn("clear",848,625,141,"Очистить",false,68)
-	btn("run",1000,625,258,"Испытать  ·  %d"%w.total,true,68,21)
+	btn("run",1000,625,258,"Открыть мост  ·  %d"%g.build_cost(),true,68,21)
 	if w.selected>=0: draw_inspector(w.selected)
 
 func draw_outline(i,color):
@@ -274,10 +282,10 @@ func draw_inspector(i):
 		label(rect.position.x,at.y+7,110,"MAX",21,GREEN)
 		return
 	hits["quick" if quick else ("fix" if repair else "upgrade")]=rect
-	var tint=GREEN if price+(0 if quick else g.work.total)<=g.money else Color("ff977c")
+	var tint=GREEN if price+(0 if quick else g.work.total)<=g.money+g.recovery_credit else Color("ff977c")
 	var base=at-Vector2(24,0)
 	draw_circle(base,24,tint,true,-1,true)
-	var lift=sin(Time.get_ticks_msec()*.006)*3.
+	var lift=sin(Time.get_ticks_msec()*.006)*3. if g.ui_motion else 0.
 	draw_set_transform(base+Vector2(0,lift))
 	if repair:
 		draw_line(Vector2(-11,0),Vector2(11,0),NAVY,6,true)

@@ -23,6 +23,7 @@ func capture() -> void:
 	add_child(game)
 	game.set_process(false)
 	game.set_process_unhandled_input(false)
+	game.hud.menu.choose("restart")
 	game.action("template")
 	game.t.bars[21][2]=0
 	game.first_build=false
@@ -56,7 +57,7 @@ func capture() -> void:
 				fail("Cannot save frame at %d ms"%ms)
 				return
 		print("XP %d ms: "%ms,game.hud.xp.shown(game.progress.xp))
-	if not game.hud.xp.labels.is_empty() or not game.approved or game.admitted!=0:
+	if not game.hud.xp.labels.is_empty() or not game.approved or game.flow_tier!=1:
 		fail("Invalid state after the first crossing")
 		return
 	if render: print("CAPTURE PASS ",folder)

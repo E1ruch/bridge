@@ -13,6 +13,7 @@ var total=0
 var forecast=[]
 var tool=1
 var heat=false
+var rush:=false
 
 func reset_pointer():
 	anchor=NONE
@@ -53,10 +54,10 @@ func update(t,masses,boost):
 	# Forces are piecewise linear between vehicle crossings of road joints.
 	forecast.resize(t.bars.size())
 	forecast.fill(0.)
-	for offset in Truss.OFFSETS:
+	for offset in Truss.spacing(rush):
 		for k in Truss.N+1:
 			var lead_x=-15.+k*Truss.STEP-offset
-			var values=t.loads(Truss.axle_loads(lead_x,masses),boost)
+			var values=t.loads(Truss.axle_loads(lead_x,masses,rush),boost)
 			for i in values.size(): forecast[i]=maxf(forecast[i],values[i])
 
 func set_material(t,i,material):

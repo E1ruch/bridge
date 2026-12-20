@@ -80,6 +80,11 @@ func open():
 		buttons[id].disabled = game.upgrades[id] >= game.UPGRADE_LIMIT
 	show()
 	if opening: opening.kill()
+	if not game.ui_motion:
+		modulate.a=1.
+		position.y=0.
+		queue_redraw()
+		return
 	modulate.a = 0.
 	position.y = 14.
 	# Keep the backdrop covering the viewport during the short entrance.
@@ -112,7 +117,8 @@ func feedback(id, missing):
 	buttons[id].disabled = game.upgrades[id] >= game.UPGRADE_LIMIT
 	if response: response.kill()
 	response = create_tween()
-	response.tween_method(animate_feedback, 0., .4, .4)
+	if game.ui_motion: response.tween_method(animate_feedback, 0., .4, .4)
+	else: animate_feedback(.4)
 	if missing > 0: response.tween_interval(1.35)
 	response.tween_callback(clear_feedback)
 

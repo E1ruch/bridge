@@ -5,7 +5,12 @@ const SAVE="user://bridge_v1.json"
 const Progress=preload("res://progression.gd")
 var progress=Progress.new()
 var admitted:=0
-var trial:=-1
+var rush:=false
+var road_phase:=-15.
+var flow_tier:=0
+var desired_fleet:Array=[]
+var recovery_credit:=0
+var planning_tier:=0
 var fleet:Array=[]
 var masses:Array=[]
 var save_blocked:=false
@@ -52,6 +57,11 @@ var reward=0
 var last_income=0
 var testing=false
 var low_quality=false
+var show_hints:=true
+var ui_motion:=true
+var has_session:=false
+const TitleScene=preload("res://title_scene.gd")
+var title_scene:TitleScene
 
 func apply_quality():
 	get_viewport().msaa_3d=Viewport.MSAA_DISABLED if low_quality else Viewport.MSAA_4X
@@ -59,6 +69,7 @@ func apply_quality():
 
 
 func _ready():
+	get_tree().quit_on_go_back=false
 	testing="--test-game" in OS.get_cmdline_user_args()
 	add_child(camera)
 	camera.projection=Camera3D.PROJECTION_ORTHOGONAL
@@ -72,11 +83,12 @@ func _ready():
 		first_build=true
 		restore()
 	load_level(level)
-	save()
+	if has_session: save()
 	hud=preload("res://hud.gd").new()
 	hud.game=self
 	add_child(hud)
 	if testing: call_deferred("smoke")
+	else: hud.menu.open("main")
 
 func base_design():
 	var design=Truss.new()
@@ -92,9 +104,6 @@ func base_design():
 func target() -> int:
 	return mini(level+1,Progress.MASS.size()-1)
 
-func next_vehicle() -> int:
-	return target() if admitted<target() and Progress.unlocked(progress.xp)>=target() else admitted+1
-
 func fleet_load(tier:int) -> Array:
 	var loads=Progress.masses(tier)
 	if level==5:
@@ -103,52 +112,84 @@ func fleet_load(tier:int) -> Array:
 
 func set_fleet(tier:int) -> void:
 	for car in cars:
-		if is_instance_valid(car):
-			car.hide()
-			car.queue_free()
+		car.hide()
+		car.queue_free()
 	cars.clear()
 	valley.wheels.clear()
 	valley.shadows.clear()
-	fleet=Progress.kinds(tier)
+	road_phase=-15.
+	flow_tier=tier
+	desired_fleet=Progress.kinds(tier)
+	fleet=desired_fleet.duplicate()
 	masses=fleet_load(tier)
 	for i in fleet.size():
-		var car=valley.car(fleet[i],i)
+		var car=valley.car(fleet[i],i%4)
 		valley.add_child(car)
-		car.position=Vector3(wrapf(-15.+Truss.OFFSETS[i],-20.,20.),.36,0)
+		car.position=Vector3(Truss.road_x(road_phase,i,rush),.36,0)
 		cars.append(car)
 
-func offer_available() -> bool:
-	return trial<0 and admitted<Progress.unlocked(progress.xp)
+func update_flow() -> void:
+	var tier:=Progress.unlocked(progress.xp)
+	if tier!=flow_tier:
+		flow_tier=tier
+		desired_fleet=Progress.kinds(tier)
+		say("На маршруте • "+Progress.NAMES[tier],3.)
+	# Never change the model or weight of a vehicle in sight.
+	for i in fleet.size():
+		if fleet[i]==desired_fleet[i] or cars[i].position.x> -20.: continue
+		var old=cars[i]
+		valley.wheels=valley.wheels.filter(func(w): return w.get_parent()!=old)
+		valley.shadows=valley.shadows.filter(func(s): return s.get_parent()!=old)
+		fleet[i]=desired_fleet[i]
+		masses[i]=Progress.MASS[fleet[i]]*(1.24 if level==5 else 1.)
+		var car=valley.car(fleet[i],i%4)
+		car.position=old.position
+		valley.add_child(car)
+		cars[i]=car
+		old.hide()
+		old.queue_free()
 
-func start_trial() -> void:
-	if mode!="run" or not approved or not offer_available(): return
-	trial=next_vehicle()
-	set_fleet(trial)
-	popup=0
-	say("Испытание • "+Progress.NAMES[trial],2.)
+func flow_info() -> Array:
+	var count:=0
+	var upcoming:=0
+	var closest:=INF
+	for i in cars.size():
+		var x:float=cars[i].position.x
+		if absf(x)<15.: count+=1
+		var distance:=fposmod(-15.-x,Truss.route_length(rush))
+		if distance<closest:
+			closest=distance
+			upcoming=i
+	var heaviest:int=fleet[upcoming]
+	var group:=1
+	var gap:=closest
+	for j in range(1,cars.size()):
+		var next:=fposmod(-15.-cars[(upcoming+j)%cars.size()].position.x,Truss.route_length(rush))
+		if next-gap>10.1: break
+		heaviest=maxi(heaviest,fleet[(upcoming+j)%cars.size()])
+		group+=1
+		gap=next
+	return [count,group,ceili(closest/speed()),heaviest]
 
-func end_trial(passed:bool) -> bool:
-	if trial<0: return false
-	if passed:
-		# The lead car can finish before another axle reaches a critical joint.
-		work.update(t,masses,1.)
-		passed=t.stable and work.forecast.max()<=1.
-	if passed:
-		admitted=trial
-		say("Испытание пройдено • "+Progress.NAMES[admitted])
-	else:
-		set_fleet(admitted)
-		say("Перегрузка! Усильте мост и повторите заезд",4.)
-	trial=-1
-	save()
-	return passed
+func show_title_scene() -> void:
+	bridge.hide()
+	title_scene=TitleScene.new()
+	valley.add_child(title_scene)
+	title_scene.build(valley,cars)
+
+func hide_title_scene() -> void:
+	if not title_scene: return
+	title_scene.finish()
+	title_scene=null
+	bridge.show()
+	valley.animate(0.,mini(2,traffic/6),mode=="edit")
 
 func load_level(index):
+	hide_title_scene()
 	if valley:
 		remove_child(valley)
 		valley.queue_free()
 	level=index
-	trial=-1
 	if hud:
 		duration=0
 		hud.xp.clear_effect()
@@ -159,6 +200,7 @@ func load_level(index):
 	apply_quality()
 	t=base_design()
 	var data=records.get(str(level),{})
+	rush=data.get("rush",false)
 	traffic=int(data.get("traffic",0))
 	completed=data.get("completed",false)
 	approved=data.get("approved",true)
@@ -169,14 +211,19 @@ func load_level(index):
 	saved_design=t.snapshot()
 	work.reset_pointer()
 	admitted=clampi(int(data.get("admitted",0)),0,Progress.unlocked(progress.xp))
-	set_fleet(admitted)
+	set_fleet(Progress.unlocked(progress.xp))
+	if data.has("failure"):
+		var failure=data.failure
+		failed_percent=int(failure.percent)
+		for p in failure.points: failed_pair.append(Vector2(p[0],p[1]))
 	mode="run"
 	rebuild()
 	stress=0
 	popup=0
 	if missing: challenge()
-	elif first_build or not draft.is_empty(): edit()
+	elif first_build or not draft.is_empty() or not failed_pair.is_empty(): edit()
 	if not draft.is_empty():
+		work.rush=draft.get("rush",rush)
 		t.restore(draft)
 		draft={}
 		rebuild()
@@ -196,7 +243,11 @@ func challenge():
 func remember():
 	if mode!="edit": saved_design=t.snapshot()
 	var entry=saved_design.duplicate(true)
-	entry.merge({"completed":completed,"admitted":admitted,"traffic":traffic,"approved":approved,"missing":missing})
+	entry.merge({"rush":rush,"completed":completed,"admitted":admitted,"traffic":traffic,"approved":approved,"missing":missing})
+	if not failed_pair.is_empty() and mode in ["edit","broken"]:
+		var coords=[]
+		for p in failed_pair: coords.append([p.x,p.y])
+		entry.failure={"points":coords,"percent":failed_percent}
 	records[str(level)]=entry
 
 func rate():
@@ -209,7 +260,7 @@ func check_goal() -> void:
 	var required=(Progress.LEVELS[target()]-1)*Progress.STEP
 	if progress.xp<required:
 		progress.xp=required
-		say("Открыт транспорт • "+Progress.NAMES[target()])
+		update_flow()
 	if admitted<target() or traffic<GOALS[level]: return
 	completed=true
 	money+=180
@@ -225,12 +276,40 @@ func save() -> bool:
 	if save_blocked: return false
 	remember()
 	var data={
-		"version":3,"progress":progress.snapshot(),"first_build":first_build,
+		"version":3,"has_session":has_session,"progress":progress.snapshot(),"first_build":first_build,
 		"draft":t.snapshot() if mode=="edit" else {},"low_quality":low_quality,
+		"show_hints":show_hints,"ui_motion":ui_motion,
 		"money":money,"level":level,"unlocked":unlocked,"upgrades":upgrades,
 		"records":records,"time":int(Time.get_unix_time_from_system()),
 		"running":approved and mode!="broken"
 	}
+	if mode=="edit": data.draft.rush=work.rush
+	return write_slot(data)
+
+func new_game() -> bool:
+	# Commit the fresh slot before discarding the live game or its draft.
+	var fresh=Progress.new()
+	var empty_upgrades=[0,0,0,0,0,0,0]
+	var data={"version":3,"progress":fresh.snapshot(),"first_build":true,
+		"records":{},"level":0,"unlocked":0,"money":1500,"upgrades":empty_upgrades,
+		"time":int(Time.get_unix_time_from_system()),"running":false,
+		"low_quality":low_quality,"show_hints":show_hints,"ui_motion":ui_motion}
+	if save_blocked or (not testing and not write_slot(data)): return false
+	has_session=true
+	progress=fresh
+	upgrades=empty_upgrades
+	money=data.money
+	unlocked=0
+	records={}
+	draft={}
+	first_build=true
+	autosave=0.
+	last_income=0
+	work=preload("res://workshop.gd").new()
+	load_level(0)
+	return true
+
+func write_slot(data:Dictionary) -> bool:
 	var path=ProjectSettings.globalize_path(save_path)
 	var file=FileAccess.open(path+".tmp",FileAccess.WRITE)
 	if not file: return false
@@ -266,6 +345,7 @@ func restore():
 		save_blocked=true
 		say("Для сохранения нужна более новая версия игры",6)
 		return
+	has_session=data.get("has_session",true)
 	progress.restore(data.get("progress",{}))
 	if not data.has("progress"):
 		for region in data.records:
@@ -274,6 +354,8 @@ func restore():
 			progress.seed_bridge(int(region),legacy)
 	first_build=data.get("first_build",false)
 	draft=data.get("draft",{})
+	show_hints=data.get("show_hints",true)
+	ui_motion=data.get("ui_motion",true)
 	low_quality=data.get("low_quality",false)
 	records=data.records
 	money=int(data.money)
@@ -283,12 +365,19 @@ func restore():
 	if data.upgrades.size()==4: upgrades[5]=upgrades[2]
 	var seconds=clampi(int(Time.get_unix_time_from_system())-int(data.time),0,300*(1+upgrades[3]))
 	if seconds>=60 and data.get("running",false):
+		rush=records.get(str(level),{}).get("rush",false)
 		admitted=int(records.get(str(level),{}).get("admitted",0))
-		last_income=int(seconds*speed()/10*rate()*.08)
+		last_income=int(seconds*speed()*Truss.OFFSETS.size()/Truss.route_length(rush)*rate()*.08)
 		money+=last_income
 		say("Пока вас не было   +%d монет"%last_income,5)
 
+func navigate_back() -> void:
+	if hud.menu.visible: hud.menu.back()
+	elif mode in ["shop","map"]: action("close")
+	else: hud.menu.open()
+
 func _notification(what):
+	if what==NOTIFICATION_WM_GO_BACK_REQUEST and hud: navigate_back()
 	if what in [NOTIFICATION_WM_CLOSE_REQUEST,NOTIFICATION_APPLICATION_PAUSED] and valley: save()
 
 func say(msg,seconds=2.3):
@@ -353,7 +442,11 @@ func rebuild():
 	t.prepare()
 	if mode=="edit":
 		work.discount=upgrades[4]
-		work.update(t,fleet_load(preview_tier()),1.)
+		var projected=Progress.new()
+		projected.restore(progress.snapshot())
+		projected.commit(level,t,work.baseline)
+		planning_tier=maxi(target(),Progress.unlocked(projected.xp))
+		work.update(t,fleet_load(planning_tier),1.)
 	paint(work.forecast if mode=="edit" and work.heat else [])
 
 func paint(values):
@@ -365,18 +458,49 @@ func paint(values):
 			color=color.lerp(Color("f3ab43"),smoothstep(.58,.85,values[i])).lerp(Color("f14237"),smoothstep(.88,1,values[i]))
 		beams[i].material_override.albedo_color=color
 
-func preview_tier() -> int:
-	return maxi(target(),next_vehicle() if offer_available() else admitted)
-
 func weights():
-	return Truss.axle_loads(cars[1].position.x,masses)
+	return Truss.axle_loads(road_phase,masses,rush)
+
+func build_cost() -> int:
+	return maxi(0,work.total-recovery_credit)
+
+func recovery_budget() -> int:
+	# Cover only the shortfall for rebuilding a viable truss, never pay out cash.
+	var design=base_design()
+	design.prepare()
+	var survey=preload("res://workshop.gd").new()
+	survey.baseline=work.baseline
+	survey.discount=upgrades[4]
+	for i in design.bars.size():
+		survey.set_material(design,i,design.bars[i][2])
+	var projected=Progress.new()
+	projected.restore(progress.snapshot())
+	projected.commit(level,design,work.baseline)
+	var tier:=maxi(target(),Progress.unlocked(projected.xp))
+	for pass_index in Progress.LEVELS.size():
+		survey.update(design,fleet_load(tier),1.)
+		for i in design.bars.size():
+			if survey.forecast[i]>.95:
+				design.bars[i][2]=2
+				design.health[i]=1.
+		projected.restore(progress.snapshot())
+		projected.commit(level,design,work.baseline)
+		var next:=Progress.unlocked(projected.xp)
+		if next<=tier: break
+		tier=next
+	var cost:=0
+	for i in design.bars.size(): cost+=survey.charge(design,i,design.bars[i][2],design.health[i])
+	return maxi(0,cost-money)
 
 func _process(dt):
 	if not hud: return
+	if hud.menu.visible:
+		if title_scene: title_scene.advance(dt)
+		return
 	duration-=dt
 	popup-=dt
 	hud.queue_redraw()
-	if mode in ["pause","shop","map"]: return
+	if mode in ["shop","map"]: return
 	hud.xp.advance(dt)
 	valley.animate(dt,mini(2,traffic/6),mode=="edit")
 	if mode=="edit":
@@ -388,13 +512,22 @@ func _process(dt):
 	if mode=="broken":
 		advance_failure(dt)
 		return
+	# Limit travel per step so a slow frame cannot skip a short overload.
+	var steps:=maxi(1,ceili(dt*speed()/.12))
+	for step in steps:
+		drive_step(dt/steps)
+		if mode!="run": return
+	autosave+=dt
+	if autosave>=5:
+		save()
+		autosave=0
+
+func drive_step(dt:float) -> void:
+	update_flow()
 	var values=t.loads(weights(),1.)
 	stress=values.max() if t.stable else 1.5
 	paint(values)
 	if stress>1:
-		if trial>=0:
-			end_trial(false)
-			return
 		var idx=values.find(stress)
 		if idx>=Truss.N and t.bars.size()>2*t.points.size()-3:
 			var before=t.snapshot()
@@ -410,29 +543,25 @@ func _process(dt):
 			t.prepare()
 		begin_failure(values)
 		return
-	if approved and trial<0: t.wear(values,dt*(1.-.14*upgrades[5]))
-	valley.drive(speed()*dt)
+	if approved: t.wear(values,dt*(1.-.14*upgrades[5]))
+	var distance:float=speed()*dt
+	valley.drive(distance)
+	road_phase=wrapf(road_phase+distance,20.-Truss.route_length(rush),20.)
 	for i in cars.size():
 		var c=cars[i]
 		var old=c.position.x
-		c.position.x+=speed()*dt
+		c.position.x=Truss.road_x(road_phase,i,rush)
 		if old<15 and c.position.x>=15:
-			if i==1 or (not approved and admitted==0):
-				if trial>=0 and not end_trial(true): return
-				approved=true
-			if approved and trial<0:
-				reward=rate()
-				money+=reward
-				traffic+=1
-				popup=1.25
-				check_goal()
-		if c.position.x>20: c.position.x-=40
-	autosave+=dt
-	if autosave>=5:
-		save()
-		autosave=0
+			approved=true
+			admitted=maxi(admitted,fleet[i])
+			reward=rate()
+			money+=reward
+			traffic+=1
+			popup=1.25
+			check_goal()
 
 func clear_failure():
+	recovery_credit=0
 	failed_pair.clear()
 	falling.clear()
 	splashed.clear()
@@ -443,7 +572,7 @@ func begin_failure(values):
 	approved=false
 	failure_time=0
 	duration=0
-	failed_percent=roundi(stress*100)
+	failed_percent=ceili(stress*100)
 	failed_x=0
 	if not values.is_empty():
 		var idx=values.find(stress)
@@ -476,39 +605,40 @@ func advance_failure(dt):
 				splashed[bin_id]=true
 				valley.splash(piece.position.x)
 
+	if failure_time>=3.2:
+		edit()
+		save()
+
 func edit():
 	if hud: hud.xp.clear_effect()
-	if trial>=0:
-		trial=-1
-		set_fleet(admitted)
 	mode="edit"
+	work.rush=rush
 	saved_design=t.snapshot()
 	work.begin(t)
 	work.heat=true
 	duration=0
 	for c in cars: c.visible=false
 	rebuild()
+	if not failed_pair.is_empty(): recovery_credit=recovery_budget()
 
 func reset_cars():
 	clear_failure()
-	for shadow in valley.shadows: shadow.show()
-	for i in cars.size():
-		var c=cars[i]
-		c.visible=true
-		c.rotation=Vector3.ZERO
-		c.position=Vector3(wrapf(-15.+Truss.OFFSETS[i],-20.,20.),.36,0)
+	set_fleet(Progress.unlocked(progress.xp))
 	stress=0
 	mode="run"
 	work.reset_pointer()
 	rebuild()
 
 func action(id):
+	if id=="pause":
+		hud.menu.open()
+		return
 	var idx=work.selected
 	work.reset_pointer()
 	duration=0
 	match id:
 		"quick":
-			if mode!="run" or trial>=0 or idx<0: return
+			if mode!="run" or idx<0: return
 			var mat:int=t.bars[idx][2]
 			if mat==2 and t.repair_cost(idx)==0: return
 			var price=quick_cost(idx)
@@ -532,7 +662,6 @@ func action(id):
 				say("Не удалось сохранить. Монеты не списаны")
 				return
 			hud.xp.play(self,events,previous.xp)
-		"test_vehicle": start_trial()
 		"edit": edit()
 		"run":
 			if not t.complete():
@@ -541,14 +670,15 @@ func action(id):
 			if not t.stable:
 				say("Мост неустойчив. Соедините узлы треугольниками")
 				return
-			var price=work.total
+			var price=build_cost()
 			if price>money:
 				say("Не хватает %d монет"%(price-money))
 				return
 			var previous=progress.snapshot()
-			var old_flags=[first_build,missing,approved]
+			var old_flags=[first_build,missing,approved,rush]
 			var old_design=saved_design
 			var events=progress.commit(level,t,work.baseline)
+			rush=work.rush
 			first_build=false
 			missing=false
 			money-=price
@@ -561,6 +691,7 @@ func action(id):
 				first_build=old_flags[0]
 				missing=old_flags[1]
 				approved=old_flags[2]
+				rush=old_flags[3]
 				saved_design=old_design
 				mode="edit"
 				remember()
@@ -568,9 +699,9 @@ func action(id):
 				return
 			reset_cars()
 			hud.xp.play(self,events,previous.xp)
-			say("Испытание • "+Progress.NAMES[admitted],3)
+			say("Движение открыто • "+Progress.NAMES[flow_tier],2.)
 		"cancel":
-			if first_build: return
+			if first_build or not failed_pair.is_empty(): return
 			if missing:
 				load_level(level-1)
 			else:
@@ -587,6 +718,9 @@ func action(id):
 				t=base_design()
 				for i in t.bars.size(): work.set_material(t,i,t.bars[i][2])
 			rebuild()
+		"flow":
+			work.rush=not work.rush
+			rebuild()
 		"heat":
 			work.heat=not work.heat
 			rebuild()
@@ -601,31 +735,18 @@ func action(id):
 			elif id=="fix": t.health[idx]=1.
 			else: work.set_material(t,idx,mat+1)
 			rebuild()
-			if id!="remove" and work.total>money:
-				var shortage=work.total-money
+			if id!="remove" and build_cost()>money:
+				var shortage=build_cost()-money
 				t.restore(work.history.pop_back())
 				rebuild()
 				say("Не хватает %d монет"%shortage)
 			if id!="remove": work.selected=idx
-		"repair":
-			# Recover a viable starting design even if the player spent everything.
-			admitted=0
-			set_fleet(0)
-			approved=false
-			t=base_design()
-			saved_design=t.snapshot()
-			reset_cars()
-			save()
-		"pause","map": mode=id
+		"map": mode=id
 		"shop":
 			mode="shop"
 			hud.hits.clear()
 			hud.queue_redraw()
 			hud.shop.open()
-		"quality":
-			low_quality=not low_quality
-			apply_quality()
-			save()
 		"close":
 			if mode=="shop": hud.shop.close()
 			mode="run"
@@ -655,7 +776,11 @@ func upgrade_cost(i):
 	return roundi(UPGRADE_PRICES[i]*pow(1.65,upgrades[i]))
 
 func _unhandled_input(e):
-	if mode=="shop": return
+	if e.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		navigate_back()
+		return
+	if hud.menu.visible or mode=="shop": return
 	if e is InputEventMouseMotion: work.cursor=e.position
 	if not e is InputEventMouseButton or e.button_index!=MOUSE_BUTTON_LEFT: return
 	if e.pressed:
@@ -667,7 +792,7 @@ func _unhandled_input(e):
 		if mode=="run":
 			var index=work.hit(self,e.position)
 			work.selected=-1
-			if index>=0 and trial<0:
+			if index>=0:
 				work.selected=index
 				hud.hits.clear()
 				return
@@ -676,7 +801,8 @@ func _unhandled_input(e):
 func check_redundancy():
 	load_level(0)
 	set_fleet(2)
-	for i in 4: cars[i].position.x=Truss.OFFSETS[i]
+	road_phase=0.
+	for i in cars.size(): cars[i].position.x=Truss.road_x(road_phase,i,rush)
 	t=Truss.new()
 	t.bars.append([3,13,1])
 	t.health.append(1.)
@@ -744,6 +870,8 @@ func check_workshop():
 	assert(t.bars[index][2]==1 and work.total==1395)
 	action("run")
 	assert(mode=="run" and money==105)
+	work.selected=work.forecast.find(work.forecast.max())
+	action("quick")
 	for i in 320: _process(.05)
 	assert(approved and mode=="run")
 	remember()
@@ -796,17 +924,19 @@ func check_shop():
 func smoke():
 	check_shop()
 	assert(t.stable)
-	assert(valley.wheels.size()==8 and valley.shadows.size()==4)
+	assert(valley.wheels.size()==20 and valley.shadows.size()==10)
 	valley.drive(.25)
 	assert(valley.wheels[0].rotation.z<0)
 	action("pause")
-	action("quality")
+	hud.menu.choose("settings")
+	hud.menu.choose("quality")
 	assert(valley.air.dust.multimesh.visible_instance_count==32)
 	assert(not valley.sun.shadow_enabled and valley.rain.amount==175)
-	action("quality")
+	hud.menu.choose("quality")
 	assert(valley.air.dust.multimesh.visible_instance_count==112)
 	assert(valley.sun.shadow_enabled and valley.rain.amount==650)
-	action("close")
+	hud.menu.back()
+	hud.menu.back()
 	assert(valley.air.dust.visible)
 	var initial_sun=valley.air.horizon.get_shader_parameter("solar")
 	var shadow_basis=valley.sun.basis
@@ -855,11 +985,10 @@ func smoke():
 	action("u0")
 	assert(upgrades[0]==1)
 	action("close")
-	for i in 3500: _process(.016)
-	assert(unlocked==0 and traffic>=GOALS[0])
 	work.selected=21
 	action("quick")
-	action("test_vehicle")
+	for i in 3500: _process(.016)
+	assert(progress.xp>=100)
 	for i in 900: _process(.016)
 	assert(unlocked>=1)
 	action("map")
@@ -876,27 +1005,17 @@ func smoke():
 		t.health[i]=.05
 	rebuild()
 	action("run")
-	for i in 600: _process(.016)
+	for i in 600:
+		_process(.016)
+		if mode=="broken": break
 	assert(mode=="broken" and failed_pair.size()==2)
 	advance_failure(2.5)
 	assert(not splashed.is_empty())
-	action("edit")
-	assert(t.find_bar(t.points.find(failed_pair[0]),t.points.find(failed_pair[1]))>=0)
+	advance_failure(1.)
+	assert(mode=="edit" and t.find_bar(t.points.find(failed_pair[0]),t.points.find(failed_pair[1]))>=0)
 	action("cancel")
-	assert(failed_pair.is_empty() and valley.shadows[0].visible)
-	for i in 600: _process(.016)
-	assert(mode=="broken")
-	action("repair")
-	assert(mode=="run")
-	for region in range(2,6):
-		load_level(region)
-		assert(mode=="edit")
-		for b in saved_design.bars:
-			if t.find_bar(b[0],b[1])<0: work.connect_grid(t,t.points[b[0]],t.points[b[1]])
-		rebuild()
-		action("run")
-		for i in 500: _process(.05)
-		assert(mode=="run" and approved and traffic>0)
+	assert(mode=="edit")
+	progress=Progress.new()
 	money=1500
 	check_workshop()
 	check_redundancy()

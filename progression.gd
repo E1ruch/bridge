@@ -16,9 +16,9 @@ static func unlocked(points: int) -> int:
 		if rank_at(points)>=LEVELS[i]: result=i
 	return result
 
-# Slot 1 is always the vehicle being tested. The other cars retain their spacing.
+# Slot order matches the road layout in Truss.OFFSETS.
 static func kinds(tier: int) -> Array:
-	return [0,tier,maxi(0,tier-1),maxi(0,tier-2)]
+	return [0,tier,maxi(0,tier-1),maxi(0,tier-2),tier,0,0,tier if tier>=2 else 0,0,0]
 
 static func masses(tier: int) -> Array:
 	var result := []

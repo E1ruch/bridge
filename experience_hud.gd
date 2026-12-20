@@ -23,7 +23,7 @@ func advance(dt:float) -> void:
 
 func play(g,events:Array,old_xp:int) -> void:
 	clear_effect()
-	if events.is_empty(): return
+	if events.is_empty() or not g.ui_motion: return
 	initial=old_xp
 	final=g.progress.xp
 	elapsed=0.
@@ -124,19 +124,6 @@ func draw_header(h) -> void:
 	h.label(track.position.x,83,track.size.x,text,17)
 	if more:
 		vehicle_icon(h,Vector2(818,73),next,true,.74)
-	if elapsed<DURATION: return
-	if g.trial>=0:
-		h.panel(Rect2(947,94,310,64))
-		h.label(947,134,310,"Заезд • "+Progress.NAMES[g.trial],19,GOLD)
-	elif g.offer_available():
-		var kind:int=g.next_vehicle()
-		h.panel(Rect2(947,94,310,113))
-		vehicle_icon(h,Vector2(1002,124),kind,false)
-		h.label(1044,133,203,Progress.NAMES[kind],18,GOLD)
-		if g.approved:
-			h.btn("test_vehicle",959,149,286,"Испытать",true,48,20)
-		else:
-			h.label(947,180,310,"После проверки моста",17,h.LIGHT)
 
 func vehicle_icon(h,pos:Vector2,kind:int,locked:bool,scale:float=1.) -> void:
 	h.draw_set_transform(pos,0.,Vector2.ONE*scale)

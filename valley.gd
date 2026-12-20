@@ -268,20 +268,23 @@ func drive(distance):
 
 func animate(dt,stage,editing=false):
 	phase+=dt
+	render_time(phase,stage,editing,phase)
+
+func render_time(clock:float,stage:int,editing:bool,solar_time:float) -> void:
 	# Closed course, with orientation and wake following the tangent.
-	var turn=phase*.18-.29
-	boat.position=Vector3(7.8*sin(turn),-7.15+.032*sin(phase*2.3),-7.9+5.25*cos(turn))
+	var turn=clock*.18-.29
+	boat.position=Vector3(7.8*sin(turn),-7.15+.032*sin(clock*2.3),-7.9+5.25*cos(turn))
 	boat.rotation.y=atan2(7.8*cos(turn),-5.25*sin(turn))
-	boat.rotation.z=.034*sin(phase*2.1)
-	water.material_override.set_shader_parameter("clock",phase)
+	boat.rotation.z=.034*sin(clock*2.1)
+	water.material_override.set_shader_parameter("clock",clock)
 	water.material_override.set_shader_parameter("boat",Vector2(boat.position.x,boat.position.z))
 	# Trail follows the previous positions of the stern, even on bends.
 	water.material_override.set_shader_parameter("turn",turn)
-	var daylight=smoothstep(-.59,.48,cos(phase*TAU/200.))
+	var daylight=smoothstep(-.59,.48,cos(solar_time*TAU/200.))
 	var twilight=4*daylight*(1-daylight)
-	var cycle=fmod(phase,85)
+	var cycle=fmod(clock,85)
 	var storm=smoothstep(66.,71.,cycle)*(1.-smoothstep(80.,85.,cycle))
-	var sun_u=air.update_sky(phase,daylight,twilight,storm,editing)
+	var sun_u=air.update_sky(solar_time,daylight,twilight,storm,editing)
 	water.material_override.set_shader_parameter("sun_u",sun_u)
 	water.material_override.set_shader_parameter("glow",twilight*(1.-storm))
 	rain.emitting=storm>.12
