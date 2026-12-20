@@ -8,6 +8,7 @@ var cursor=NONE
 var selected=-1
 var history=[]
 var baseline={}
+var discount:=0
 var total=0
 var forecast=[]
 var tool=1
@@ -33,6 +34,9 @@ func remember(t):
 	history.append(t.snapshot())
 
 func charge(t,i,material,condition):
+	return ceili(base_charge(t,i,material,condition)*(1.-.08*discount))
+
+func base_charge(t,i,material,condition):
 	if material<0: return 0
 	var original=baseline.get(t.key(i))
 	if original==null: return Truss.PRICE[material]
@@ -41,7 +45,7 @@ func charge(t,i,material,condition):
 	if original[1]<condition: return ceili((1.-original[1])*Truss.PRICE[material]*.6)
 	return 0
 
-func update(t,truck_mass,boost):
+func update(t,masses,boost):
 	total=0
 	for i in t.bars.size(): total+=charge(t,i,t.bars[i][2],t.health[i])
 	forecast=[]
@@ -51,8 +55,8 @@ func update(t,truck_mass,boost):
 	forecast.fill(0.)
 	for offset in Truss.OFFSETS:
 		for k in Truss.N+1:
-			var truck_x=-15.+k*Truss.STEP-offset
-			var values=t.loads(Truss.axle_loads(truck_x,truck_mass),boost)
+			var lead_x=-15.+k*Truss.STEP-offset
+			var values=t.loads(Truss.axle_loads(lead_x,masses),boost)
 			for i in values.size(): forecast[i]=maxf(forecast[i],values[i])
 
 func set_material(t,i,material):
@@ -155,8 +159,9 @@ func pointer(game,pos,pressed):
 		if idx>=0 and (not joint or tool==3):
 			selected=idx
 			if tool==3: game.action("remove")
+			if tool==4: game.action("fix")
 			return
-	if tool==3: return
+	if tool>=3: return
 	if tap and anchor==NONE:
 		anchor=dest
 		return

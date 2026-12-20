@@ -297,8 +297,8 @@ func animate(dt,stage,editing=false):
 	lamps.emission_energy_multiplier=.08+windows.emission_energy_multiplier
 	for i in town.size(): town[i].visible=i<=stage
 
-func car(type):
-	return Models.vehicle(self,type)
+func car(type,slot=0):
+	return Models.vehicle(self,type,slot)
 
 func splash(x):
 	var burst=CPUParticles3D.new()

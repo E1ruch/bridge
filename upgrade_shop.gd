@@ -2,9 +2,12 @@ extends Control
 
 # The keys are permanent save slots. Slot 2 belongs to legacy bridge strength.
 const ITEMS = {
-	0: ["Тариф за проезд", "+100% от базы", Rect2(8, 8, 752, 496)],
-	1: ["Скорость машин", "+0,55 м/с", Rect2(776, 8, 752, 496)],
-	3: ["Офлайн-доход", "+1 час", Rect2(8, 520, 752, 496)]
+	0: ["Тариф за проезд", "+22% к базе", Rect2(8, 8, 752, 496)],
+	1: ["Скорость машин", "+0,28 м/с", Rect2(776, 8, 752, 496)],
+	3: ["Офлайн-доход", "+5 мин", Rect2(8, 520, 752, 496)],
+	4: ["Материалы", "−8% к затратам"],
+	5: ["Защита балок", "−14% износа"],
+	6: ["Грузовой тариф", "+2 за класс"]
 }
 const ART = preload("res://assets/upgrades.png")
 const COIN = Rect2(923, 539, 448, 454)
@@ -46,10 +49,10 @@ func _ready():
 	add_child(background)
 	# Native buttons handle release outside, touch emulation and cancelled taps.
 	add_target(CLOSE, Rect2(997, 68, 72, 72), "Закрыть")
-	var y = FIRST_ROW
+	var slot = 0
 	for id in ITEMS:
-		add_target(id, Rect2(829, y+34, 222, 81), ITEMS[id][0])
-		y += STRIDE
+		add_target(id, Rect2(card_origin(slot)+Vector2(262,74),Vector2(152,59)), ITEMS[id][0]+" "+ITEMS[id][1])
+		slot += 1
 
 func add_target(id, bounds, caption):
 	var button = BaseButton.new()
@@ -186,33 +189,48 @@ func _draw():
 	icon(Rect2(743, 80, 48, 48), COIN)
 	text_at(Vector2(795, 116), amount(game.money), 34, WHITE, 156, HORIZONTAL_ALIGNMENT_CENTER)
 	draw_target(CLOSE)
-	var y = FIRST_ROW
+	var slot = 0
 	for id in ITEMS:
-		draw_row(id, y)
-		y += STRIDE
+		draw_row(id, card_origin(slot))
+		slot += 1
 
-func draw_row(id, y):
+func card_origin(slot:int) -> Vector2:
+	return Vector2(198+slot%2*449,FIRST_ROW+floori(slot/2.)*STRIDE)
+
+func draw_row(id, origin:Vector2):
 	var item = ITEMS[id]
 	var level = game.upgrades[id]
 	var active = feedback_id == id
-	var success = active and shortage == 0
-	var bounce = sin(PI * clampf(feedback_time/.36, 0., 1.)) if success else 0.
-	surface(Rect2(202, y, 876, ROW_HEIGHT), 24, Color("364d6b"), Color("23344f"), Color("496182"), 5)
-	var art = Rect2(219, y+4, 213, 141).grow(4*bounce)
-	art.position.y -= 4*bounce
-	icon(art, item[2])
-	text_at(Vector2(452, y+48), item[0], 33, WHITE, 361)
-	if active and shortage > 0:
-		text_at(Vector2(452, y+86), "Не хватает %s монет" % amount(shortage), 24, Color("ffbf9b"), 357)
+	var bounce = sin(PI * clampf(feedback_time/.36, 0., 1.)) if active and shortage==0 else 0.
+	draw_set_transform(origin)
+	surface(Rect2(0,0,434,ROW_HEIGHT),24,Color("364d6b"),Color("23344f"),Color("496182"),5)
+	if id<4:
+		icon(Rect2(8,12,123,81).grow(4*bounce),item[2])
 	else:
-		text_at(Vector2(452, y+86), item[1], 26, MINT)
+		draw_set_transform(origin+Vector2(68,53-4*bounce))
+		match id:
+			4:
+				for y in [-18,0,18]:
+					box(Rect2(-34,y-7,68,14),Color("ffc773"),4)
+					draw_line(Vector2(-25,y),Vector2(17,y),Color("ae632d"),3,true)
+			5:
+				draw_colored_polygon([Vector2(-28,-23),Vector2(0,-32),Vector2(28,-23),Vector2(23,11),Vector2(0,33),Vector2(-23,11)],MINT)
+				draw_polyline([Vector2(-15,0),Vector2(-4,11),Vector2(15,-12)],Color("12545c"),6,true)
+			6:
+				draw_rect(Rect2(-41,-21,50,35),Color("ffb743"))
+				draw_rect(Rect2(12,-13,23,27),Color("69cbea"))
+				for x in [-26,22]: draw_circle(Vector2(x,16),9,Color("11233d"))
+				icon(Rect2(-28,-20,35,35),COIN)
+		draw_set_transform(origin)
+	text_at(Vector2(134,40),item[0],26,WHITE,286)
+	if active and shortage>0:
+		text_at(Vector2(134,67),"Не хватает %s"%amount(shortage),19,Color("ffbf9b"),275)
+	else:
+		text_at(Vector2(134,67),item[1],20,MINT)
 	for i in game.UPGRADE_LIMIT:
-		var slot = Rect2(453+i*63, y+105, 55, 20)
-		box(slot, Color("11233d"), 10, Color("425977"))
-		if i<level:
-			if success and i==level-1:
-				slot = slot.grow(2.6*bounce)
-			surface(slot, 10, Color("9bfcab"), Color("42d77d"), Color("86e6a8"))
+		var tick=Rect2(22+i*45,99,38,16)
+		box(tick, MINT if i<level else Color("11233d"),8)
+	draw_set_transform(Vector2.ZERO)
 	draw_target(id)
 
 func draw_target(id):
@@ -238,13 +256,13 @@ func draw_target(id):
 		return
 	if button.disabled:
 		box(r, Color("1c3246"), 23, Color("496576"))
-		text_at(r.position+Vector2(0, 51), "Максимум", 27, MINT, r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+		text_at(r.position+Vector2(0, 38), "MAX", 24, MINT, r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 		return
 	var price = amount(game.upgrade_cost(id))
 	box(r, Color("bf711b"), 24, Color("cc8825"), 6)
 	var face = Rect2(r.position, r.size-Vector2(0, 2 if down else 5))
 	surface(face, 23, Color("ffc038") if down else Color("ffe477"), Color("ffae1c"), Color("ffe49a"))
-	var w = bold.get_string_size(price, HORIZONTAL_ALIGNMENT_LEFT, -1, 35).x
+	var w = bold.get_string_size(price, HORIZONTAL_ALIGNMENT_LEFT, -1, 26).x
 	var center = face.get_center()
-	icon(Rect2(center.x-(w+62)*.5, center.y-25, 50, 50), COIN)
-	draw_string(bold, center+Vector2(31-w*.5, 12), price, HORIZONTAL_ALIGNMENT_LEFT, -1, 35, Color("152642"))
+	icon(Rect2(center.x-(w+44)*.5, center.y-18, 36, 36), COIN)
+	draw_string(bold, center+Vector2(22-w*.5, 9), price, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Color("152642"))

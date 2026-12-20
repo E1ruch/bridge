@@ -7,6 +7,7 @@ const GREEN=Color("97dcbb")
 const LIGHT=Color("c8d9dd")
 var font=FontVariation.new()
 var styles={}
+var xp=preload("res://experience_hud.gd").new()
 var shop=preload("res://upgrade_shop.gd").new()
 
 func _ready():
@@ -71,6 +72,19 @@ func symbol(id,p,c):
 			draw_circle(p+Vector2.UP*4,10,c,true,-1,true)
 			draw_colored_polygon(PackedVector2Array([p+Vector2(-9,0),p+Vector2(9,0),p+Vector2(0,13)]),c)
 			draw_circle(p+Vector2.UP*4,4,NAVY,true,-1,true)
+		"service":
+			draw_line(p-Vector2(12,0),p+Vector2(12,0),c,6,true)
+			draw_line(p-Vector2(0,12),p+Vector2(0,12),c,6,true)
+		"cancel":
+			for sign_y in [-1,1]:
+				var d=Vector2(10,10*sign_y)
+				draw_line(p-d,p+d,c,5,true)
+		"undo":
+			draw_arc(p+Vector2(0,3),12,-PI*.85,PI*.45,24,c,4,true)
+			draw_polyline([p+Vector2(-12,-13),p+Vector2(-12,-2),p+Vector2(-1,-2)],c,4,true)
+		"heat":
+			draw_arc(p+Vector2(0,6),14,PI,TAU,24,c,4,true)
+			draw_line(p+Vector2(0,6),p+Vector2(9,-5),c,4,true)
 		"pause":
 			for x in [-6,6]:
 				draw_line(p+Vector2(x,-10),p+Vector2(x,10),c,6,true)
@@ -80,14 +94,9 @@ func btn(id,x,y,w,msg,active=false,h=62,sz=21):
 	hits[id]=rect
 	var c=NAVY if active else Color("f5f6ef")
 	panel(rect,GOLD if active else NAVY,18)
-	if id=="pause":
+	if msg=="":
 		symbol(id,rect.get_center(),c)
 		return
-	if game.mode=="run" and id in ["edit","shop","map"]:
-		var left=x+(w-font.get_string_size(msg,HORIZONTAL_ALIGNMENT_LEFT,-1,sz).x-44)*.5
-		symbol(id,Vector2(left+14,y+h*.5),c)
-		x+=43
-		w-=43
 	label(x,y+h*.5+sz*.34,w,msg,sz,c)
 
 func _draw():
@@ -103,28 +112,34 @@ func _draw():
 	if g.mode=="edit":
 		label(201,57,131,"−%d"%g.work.total,20,GOLD)
 	else: label(201,57,131,"+%d / мин"%int(g.rate()*g.speed()*6),18,GREEN)
-	var place=g.NAMES[g.level]
-	var width=font.get_string_size(place,HORIZONTAL_ALIGNMENT_LEFT,-1,22).x+88
-	panel(Rect2(640-width*.5,22,width,56),NAVY,25)
-	symbol("pin",Vector2(673-width*.5,51),GOLD)
-	label(670-width*.5,58,width-32,place,22)
+	if g.mode in ["run","broken"]:
+		xp.draw_header(self)
+		xp.draw_effect(self)
+	else:
+		var place=g.NAMES[g.level]
+		var width=font.get_string_size(place,HORIZONTAL_ALIGNMENT_LEFT,-1,22).x+88
+		panel(Rect2(640-width*.5,22,width,56),NAVY,25)
+		symbol("pin",Vector2(673-width*.5,51),GOLD)
+		label(670-width*.5,58,width-32,place,22)
 	if g.mode=="run":
 		btn("pause",1196,22,60,"",false,56)
 		panel(Rect2(956,22,225,56),NAVY,25)
-		label(956,57,225,"Проехало  %d / 12"%g.traffic if g.traffic<12 else "Город вырос",19)
+		xp.vehicle_icon(self,Vector2(1005,46),g.target(),false)
+		label(1047,57,127,"%d / %d"%[mini(g.traffic,g.GOALS[g.level]),g.GOALS[g.level]] if not g.completed else "Готово",20,GREEN if g.completed else GOLD)
 		panel(Rect2(24,618,277,76))
-		label(38,649,135,"Нагрузка",21)
+		symbol("heat",Vector2(73,641),LIGHT)
 		label(191,649,92,"%d%%"%int(g.stress*100),22,GOLD if g.stress>.72 else GREEN)
 		var bar=Rect2(47,662,231,11)
 		draw_style_box(bar_style(Color("42586a")),bar)
 		bar.size.x*=clampf(g.stress,0.,1.)
 		if bar.size.x>1:
 			draw_style_box(bar_style(GREEN if g.stress<.72 else GOLD),bar)
-		btn("edit",372,618,248,"Строить",true,76,25)
-		btn("shop",636,618,248,"Улучшить",false,76,25)
-		btn("map",1090,618,165,"Карта",false,76,23)
+		btn("edit",542,618,92,"",true,76)
+		btn("shop",646,618,92,"",false,76)
+		btn("map",1164,618,92,"",g.completed,76)
+		if g.work.selected>=0: draw_inspector(g.work.selected)
 		if g.popup>0:
-			var y=176+g.popup*25
+			var y=212+g.popup*21
 			panel(Rect2(1060,y,139,47),NAVY,23)
 			coin(Vector2(1087,y+22))
 			label(1104,y+31,84,"+%d"%g.reward,21,GOLD)
@@ -149,7 +164,7 @@ func _draw():
 		if g.mode=="map":
 			for i in 6:
 				btn("m"+str(i),320+i%2*330,210+int(i/2)*93,308,g.NAMES[i] if i<=g.unlocked else "Закрыто  ·  %d"%(i+1),i==g.level)
-			label(300,505,680,"Пропустите 12 машин, чтобы открыть следующий регион",19,LIGHT)
+			label(300,505,680,"Цель • %d проездов и испытание • %s"%[g.GOALS[g.level],g.Progress.NAMES[g.target()]] if not g.completed else "Регион пройден",19,LIGHT)
 		if g.mode=="pause":
 			btn("quality",405,425,470,"Графика • экономная" if g.low_quality else "Графика • высокая",false,64)
 			for i in 3:
@@ -180,7 +195,14 @@ func draw_workshop():
 	if t.complete():
 		hint="Соедините точки треугольниками  ·  Нажмите на балку для улучшения"
 		if t.stable:
-			hint="Прогноз нагрузки  %d%%   ·   Остаток  %d   ·   Коснитесь балки для улучшения"%[ceili(w.forecast.max()*100),g.money-w.total]
+			var peak=ceili(w.forecast.max()*100)
+			hint="%s  ·  %d%%   ·   %s"%[g.Progress.NAMES[g.preview_tier()],peak,"Усильте отмеченные секции" if peak>100 else "Запас прочности достаточен"]
+			for i in w.forecast.size():
+				if w.forecast[i]<=1.: continue
+				var bar=t.bars[i]
+				var at=w.project(g.camera,(t.points[bar[0]]+t.points[bar[1]])*.5)
+				draw_circle(at,13,Color("be3228"),true,-1,true)
+				label(at.x-12,at.y+7,24,"!",20)
 	if g.failed_pair.size()==2:
 		var a=g.failed_pair[0]
 		var b=g.failed_pair[1]
@@ -209,15 +231,17 @@ func draw_workshop():
 		var edge=i==0 or i==t.N
 		draw_circle(p,16 if edge else 12,NAVY,true,-1,true)
 		draw_circle(p,11 if edge else 7,GOLD if edge or anchor==t.points[i] else Color.WHITE,true,-1,true)
+	if w.tool==4: hint="Ремонт  ·  Коснитесь изношенной секции"
 	if g.duration<=0:
 		panel(Rect2(206,95,868,54))
 		label(206,130,868,hint,19,GOLD if g.money<w.total else LIGHT)
-	btn("heat",858,22,131,"Нагрузка",w.heat,56,18)
+	btn("heat",923,22,65,"",w.heat,56,18)
 	btn("template",1000,22,126,"Схема",false,56,19)
-	if not g.first_build: btn("cancel",1137,22,119,"Отмена",false,56,19)
+	if not g.first_build: btn("cancel",1137,22,65,"",false,56,19)
 	for i in 4:
-		btn("t"+str(i),22+i*174,625,164,["Дерево  20","Сталь  45","Сплав  80","Ластик"][i],i==w.tool,68,20)
-	btn("undo",718,625,120,"Назад",false,68)
+		btn("t"+str(i),22+i*174,625,164,t.LABEL[i]+"  "+str(ceili(t.PRICE[i]*(1.-.08*g.upgrades[4]))) if i<3 else "Ластик",i==w.tool,68,20)
+	btn("service",714,625,62,"",w.tool==4,68)
+	btn("undo",783,625,60,"",false,68)
 	btn("clear",848,625,141,"Очистить",false,68)
 	btn("run",1000,625,258,"Испытать  ·  %d"%w.total,true,68,21)
 	if w.selected>=0: draw_inspector(w.selected)
@@ -237,25 +261,28 @@ func draw_inspector(i):
 	var mat=b[2]
 	var p=t.points[b[0]]
 	var q=t.points[b[1]]
-	var x=846 if p.x+q.x<0 else 28
-	var y=177
-	panel(Rect2(x,y,406,402),Color("23394c"),24)
-	label(x+10,y+44,317,("Секция дороги" if i<t.N else "Балка")+"  ·  "+t.LABEL[mat],22)
-	btn("dismiss",x+337,y+12,55,"×",false,52,30)
-	var estimated="—"
-	if t.stable: estimated="%d%%"%ceili(g.work.forecast[i]*100.)
-	label(x,y+94,406,"Длина  %.2f м     •     Нагрузка  %s"%[p.distance_to(q),estimated],19,LIGHT)
-	label(x,y+132,406,"Состояние   %d%%"%floori(t.health[i]*100.),20)
-	var bar=Rect2(x+25,y+149,356,10)
-	draw_style_box(bar_style(Color("42586a")),bar)
-	bar.size.x*=t.health[i]
-	draw_style_box(bar_style(GREEN if t.health[i]>.6 else GOLD),bar)
-	if mat<2:
-		var next=t.LABEL[mat+1]
-		var price=g.work.charge(t,i,mat+1,1.)-g.work.charge(t,i,mat,t.health[i])
-		btn("upgrade",x+21,y+181,364,"Улучшить  →  %s  ·  %d"%[next,price],true,64,20)
-	else: label(x,y+221,406,"Максимальный уровень",20,GREEN)
-	if t.repair_cost(i)>0:
-		btn("fix",x+21,y+257,364,"Ремонт  ·  %d"%t.repair_cost(i),false,58,20)
-	else: label(x,y+292,406,"Ремонт не требуется",19,LIGHT)
-	btn("remove",x+21,y+327,364,"Демонтировать",false,56,19)
+	var center=g.camera.unproject_position(Vector3((p.x+q.x)*.5,(p.y+q.y)*.5,g.beams[i].position.z))
+	var at=Vector2(clampf(center.x,70,1210),clampf(center.y-68,207,531))
+	var quick=g.mode=="run"
+	var repair=mat==2 and t.repair_cost(i)>0
+	var price=g.quick_cost(i)
+	if not quick:
+		price=g.work.charge(t,i,mini(mat+1,2),1.)-g.work.charge(t,i,mat,t.health[i])
+	var rect=Rect2(at-Vector2(55,33),Vector2(110,66))
+	panel(rect,NAVY,25)
+	if mat==2 and not repair:
+		label(rect.position.x,at.y+7,110,"MAX",21,GREEN)
+		return
+	hits["quick" if quick else ("fix" if repair else "upgrade")]=rect
+	var tint=GREEN if price+(0 if quick else g.work.total)<=g.money else Color("ff977c")
+	var base=at-Vector2(24,0)
+	draw_circle(base,24,tint,true,-1,true)
+	var lift=sin(Time.get_ticks_msec()*.006)*3.
+	draw_set_transform(base+Vector2(0,lift))
+	if repair:
+		draw_line(Vector2(-11,0),Vector2(11,0),NAVY,6,true)
+		draw_line(Vector2(0,-11),Vector2(0,11),NAVY,6,true)
+	else:
+		draw_colored_polygon([Vector2(0,-14),Vector2(14,0),Vector2(6,0),Vector2(6,12),Vector2(-6,12),Vector2(-6,0),Vector2(-14,0)],NAVY)
+	draw_set_transform(Vector2.ZERO)
+	label(at.x,at.y+7,49,str(price),20,GOLD)

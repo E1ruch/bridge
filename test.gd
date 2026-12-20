@@ -5,7 +5,10 @@ func _init():
 	assert(t.stable)
 	var w=[0,1,1,1,13,1,1,1,0]
 	print(t.loads(w,1).max())
-	assert(t.loads(w,1).max()>0.5 and t.loads(w,1).max()<1)
+	assert(t.loads(w,1).max()>1)
+	for bar in t.bars: bar[2]=2
+	t.prepare()
+	assert(t.loads(w,1).max()<1)
 	t.bars.pop_back()
 	t.prepare()
 	assert(not t.stable)

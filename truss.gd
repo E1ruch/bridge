@@ -10,7 +10,7 @@ const MAX_BARS = 88
 const LABEL = ["Дерево", "Сталь", "Сплав"]
 const PRICE = [20, 45, 80]
 const RIGIDITY = [1.0, 2.4, 3.8]
-const LIMIT = [25.0, 48.0, 92.0]
+const LIMIT = [12.0, 21.6, 102.0]
 var points: Array[Vector2] = []
 var bars: Array = []
 var response = []
@@ -85,11 +85,10 @@ func remove_bar(i):
 
 const OFFSETS=[-10.,0.,10.,20.]
 
-static func axle_loads(truck_x,truck_mass):
+static func axle_loads(lead_x:float,masses:Array):
 	var weights=[0.,1.,1.,1.,1.,1.,1.,1.,0.]
-	var masses=[2,truck_mass,4,2]
 	for i in OFFSETS.size():
-		var x=wrapf(truck_x+OFFSETS[i],-20.,20.)
+		var x=wrapf(lead_x+OFFSETS[i],-20.,20.)
 		var u=(x+15.)/STEP
 		if u<0 or u>=N: continue
 		var j=int(u)
@@ -115,7 +114,7 @@ func wear(loads_now,dt):
 	for i in bars.size():
 		var stress=loads_now[i]
 		if stress<.50: continue
-		health[i]=maxf(.05,health[i]-dt*(.00035+.006*smoothstep(.55,1.,stress)))
+		health[i]=maxf(.05,health[i]-dt*(.0001+.0012*smoothstep(.55,1.,stress)))
 
 # Factor once per edit, solving all unit vertical loads together.
 func prepare():

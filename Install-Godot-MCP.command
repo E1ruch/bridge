@@ -3,33 +3,48 @@ set -eu
 umask 077
 cd "${0:A:h}"
 export PATH="/usr/local/bin:/opt/homebrew/bin:$PATH"
-export GODOT_PATH="$HOME/Downloads/Godot.app/Contents/MacOS/Godot"
+mode="${1:---install}"
 codex="/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex"
 dest="$HOME/Library/Application Support/bridge-godot-mcp/0.1.1"
 server="$dest/node_modules/@coding-solo/godot-mcp/build/index.js"
 config=".codex/config.toml"
 
 fail() { print -u2 -- "$1"; exit 1; }
-[[ -f project.godot && -x "$GODOT_PATH" && -x "$codex" ]] || fail "Проверьте пути к проекту, Godot и ChatGPT."
+[[ "$mode" == --install || "$mode" == --check ]] || fail "Допустимые параметры — --install или --check."
+[[ -f project.godot && -x "$codex" ]] || fail "Проверьте пути к проекту и ChatGPT."
+godot=""
+for candidate in "${GODOT_PATH:-}" "$HOME/Downloads/Godot.app/Contents/MacOS/Godot" /Applications/Godot.app/Contents/MacOS/Godot "$HOME/Applications/Godot.app/Contents/MacOS/Godot"; do
+    if [[ "$candidate" == /* && -f "$candidate" && -x "$candidate" ]]; then
+        godot="$candidate"
+        break
+    fi
+done
+[[ -n "$godot" ]] || fail "Укажите полный путь к исполняемому файлу Godot в GODOT_PATH."
 [[ ! -L .codex && ! -L "$config" ]] || fail "Символическая ссылка в пути конфигурации. Установка остановлена."
-if [[ -e "$config" ]] || "$codex" mcp get godot >/dev/null 2>&1; then
-    fail "Уже есть конфигурация проекта или сервер godot. Существующие настройки сохранены."
+if [[ "$mode" == --install && ! -e "$config" ]] && "$codex" mcp get godot >/dev/null 2>&1; then
+    fail "Сервер godot уже задан вне проекта. Настройки сохранены."
 fi
 node_bin="$(command -v node)"
-print "Установка Godot MCP 0.1.1 для проекта $PWD"
-mkdir -p "$dest"
-npm install --prefix "$dest" --ignore-scripts --no-fund --no-audit --save-exact \
-    --fetch-retries=1 --registry=https://registry.npmjs.org/ @coding-solo/godot-mcp@0.1.1
+if [[ ! -f "$server" && "$mode" == --install ]]; then
+    print "Установка Godot MCP 0.1.1 для проекта $PWD"
+    mkdir -p "$dest"
+    npm install --prefix "$dest" --ignore-scripts --no-fund --no-audit --save-exact \
+        --fetch-retries=1 --registry=https://registry.npmjs.org/ @coding-solo/godot-mcp@0.1.1
+fi
 [[ -f "$server" ]] || fail "В пакете не найден сервер Godot MCP."
 
 # Check the actual MCP handshake and the local engine before saving any settings.
-"$node_bin" --input-type=module - "$server" "$config" <<'NODE'
+"$node_bin" --input-type=module - "$server" "$config" "$godot" "$mode" <<'NODE'
 import { spawn, execFileSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { mkdirSync, writeFileSync } from 'node:fs';
-const [, , server, config] = process.argv;
-const version = execFileSync(process.env.GODOT_PATH, ['--version'], {encoding:'utf8'}).trim().split('.').slice(0,3).join('.');
-const child = spawn(process.execPath, [server], {stdio:['pipe','pipe','inherit']});
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+const [, , server, config, godot, mode] = process.argv;
+const version = execFileSync(godot, ['--version'], {encoding:'utf8'}).trim();
+if (!version.startsWith('4.')) throw Error('Требуется Godot 4.');
+// Pass the path in argv so the server also works when the host filters env.
+const command = '/usr/bin/env';
+const args = ['GODOT_PATH=' + godot, process.execPath, server];
+const child = spawn(command, args, {stdio:['pipe','pipe','inherit']});
 const lines = createInterface({input:child.stdout});
 const timer = setTimeout(() => child.kill('SIGKILL'), 20000);
 const send = (method, params, id) => child.stdin.write(JSON.stringify({jsonrpc:'2.0', method, params, id}) + '\n');
@@ -43,8 +58,13 @@ try {
       send('notifications/initialized', {});
       send('tools/call', {name:'get_godot_version', arguments:{}}, 2);
     }
-    if (id === 2) {
-      ok = !result.isError && result.content.some(item => item.text?.includes(version));
+    if (id === 2 && !result.isError && result.content[0].text.trim() === version) {
+      send('tools/call', {name:'get_project_info', arguments:{projectPath:process.cwd()}}, 3);
+    } else if (id === 2 || id === 3) {
+      if (id === 3 && !result.isError) {
+        const info = JSON.parse(result.content[0].text);
+        ok = info.path === process.cwd() && info.godotVersion === version;
+      }
       break;
     }
   }
@@ -52,16 +72,33 @@ try {
   clearTimeout(timer);
   child.kill();
 }
-if (!ok) throw Error('Нет подтверждения версии Godot от MCP. Настройки не изменены.');
-console.log('Godot ' + version + ' отвечает через MCP.');
+if (!ok) throw Error('MCP не подтвердил версию Godot и путь к проекту. Настройки не изменены.');
+console.log('Godot ' + version + ' отвечает через локальный MCP. Проект ' + process.cwd());
+if (mode === '--check') process.exit(0);
 mkdirSync('.codex', {recursive:true});
-writeFileSync(config, [
-  '[mcp_servers.godot]',
-  'command = ' + JSON.stringify(process.execPath),
-  'args = ' + JSON.stringify([server]),
-  '[mcp_servers.godot.env]',
-  'GODOT_PATH = ' + JSON.stringify(process.env.GODOT_PATH), ''
-].join('\n'), {flag:'wx', mode:0o600});
+const section = (cmd, argv) => '[mcp_servers.godot]\ncommand = ' + JSON.stringify(cmd)
+  + '\nargs = ' + JSON.stringify(argv) + '\n';
+const next = section(command, args);
+const writeNew = (file, data) => writeFileSync(file, data, {flag:'wx', mode:0o600});
+if (!existsSync(config)) {
+  writeNew(config, next);
+} else {
+  const old = readFileSync(config, 'utf8');
+  if (old === next) process.exit(0);
+  // Only migrate an exact configuration generated by this installer.
+  const oldGodot = old.match(/GODOT_PATH(?: = "|=)(\/[^"\n]+\/Godot\.app\/Contents\/MacOS\/Godot)"/)?.[1];
+  const legacy = section(process.execPath, [server]) + '[mcp_servers.godot.env]\nGODOT_PATH = ' + JSON.stringify(oldGodot) + '\n';
+  if (!oldGodot || (old !== legacy && old !== section(command, ['GODOT_PATH=' + oldGodot, process.execPath, server]))) {
+    throw Error('В конфигурации есть пользовательские настройки. Файл сохранён без изменений.');
+  }
+  const backup = config + '.bak-' + Date.now();
+  writeNew(backup, old);
+  writeNew(backup + '.tmp', next);
+  if (readFileSync(config, 'utf8') !== old) throw Error('Настройки изменились во время установки.');
+  renameSync(backup + '.tmp', config);
+  console.log('Резервная копия ' + backup);
+}
 NODE
+[[ "$mode" != --check ]] || exit 0
 "$codex" mcp get godot
 print "Готово. Перезапустите ChatGPT и откройте новый чат в проекте bridge. Для проверки введите /mcp."

@@ -85,16 +85,34 @@ static func shape(kind):
 			triangle(st,a,c,d)
 	return st.commit()
 
-static func vehicle(world,type):
+static func vehicle(world,type,slot=0):
 	var car=Node3D.new()
-	var truck=type==1
-	var van=type==2
-	var paint=["307bb0","ecaa3f","dccbb3","bc5343"][type]
+	var truck=type==4
+	var van=type==1
+	var paint=["307bb0","e9d8bd","63a6b0","f5b940","ecaa3f","bc5343"][type]
+	if type==0: paint=["307bb0","f1b537","bd5842","78ada6"][slot]
 	var glass="253e54"
-	var length=4.94 if truck else (3.45 if van else 2.96)
-	var radius=.445 if truck else .335
+	var length=[2.96,3.45,4.35,5.25,4.94,7.3][type]
+	var radius=.445 if type>=2 else .335
 	world.put("trim",Vector3(0,.43,0),Vector3(length,.32,1.31),"202538")
-	if truck:
+	if type==2 or type==5:
+		var x=length*.5-.79
+		world.put("cab",Vector3(x,1.15,0),Vector3(1.56,1.6,1.46),paint)
+		world.put("cab",Vector3(x,1.51,0),Vector3(1.36,.62,1.5),glass)
+		world.put("trim",Vector3(-.92,1.44,0),Vector3(length-1.83,1.69,1.57),"e8e5d7")
+		world.put("box",Vector3(-.92,1.01,.8),Vector3(length-1.94,.18,.04),paint)
+		for j in (9 if type==5 else 4):
+			world.put("box",Vector3(-length*.5+.28+j*.54,1.66,.794),Vector3(.06,1.04,.04),"c0c5bf")
+		world.put("box",Vector3(x+.41,1.41,.84),Vector3(.16,.29,.12),"293744")
+	elif type==3:
+		world.put("van",Vector3(0,1.24,0),Vector3(length,1.76,1.49),paint)
+		for j in 6:
+			var x=-2.11+j*.75
+			world.put("trim",Vector3(x,1.55,.756),Vector3(.67,.69,.06),glass)
+			world.put("box",Vector3(x,1.72,.795),Vector3(.51,.06,.02),"648ca2")
+		world.put("box",Vector3(-.11,.98,.76),Vector3(4.91,.1,.036),"f9f1dc")
+		world.put("box",Vector3(1.71,1.1,.77),Vector3(.075,1.27,.1),"344455")
+	elif truck:
 		world.put("cab",Vector3(1.63,1.2,0),Vector3(1.55,1.57,1.46),paint)
 		world.put("cab",Vector3(1.65,1.55,0),Vector3(1.29,.68,1.49),glass)
 		world.put("box",Vector3(1.72,1.09,.744),Vector3(.32,.065,.044),"674734")
@@ -143,6 +161,7 @@ static func vehicle(world,type):
 	car.add_child(shadow)
 	world.shadows.append(shadow)
 	var axles=[-1.86,-.87,1.65] if truck else [-length*.32,length*.32]
+	if type==5: axles=[-2.95,-1.98,1.38,2.95]
 	for x in axles:
 		var wheel=Node3D.new()
 		car.add_child(wheel)
