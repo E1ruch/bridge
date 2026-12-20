@@ -1,6 +1,7 @@
 extends RefCounted
 
 # Extruded, convex XY profiles with chamfered front and back edges.
+const LENGTH=[2.96,3.45,4.35,5.25,4.94,7.3]
 const PROFILES={
 	"sedan":[[-.5,-.5],[.5,-.5],[.44,-.06],[.24,.46],[-.27,.5],[-.46,.11]],
 	"cab":[[-.5,-.5],[.5,-.5],[.5,-.16],[.36,.41],[.26,.5],[-.5,.5]],
@@ -93,7 +94,7 @@ static func vehicle(world,type,slot=0,fleet=null):
 	var paint=["307bb0","e9d8bd","63a6b0","f5b940","ecaa3f","bc5343"][type]
 	if type==0: paint=["307bb0","f1b537","bd5842","78ada6"][slot]
 	var glass="253e54"
-	var length=[2.96,3.45,4.35,5.25,4.94,7.3][type]
+	var length=LENGTH[type]
 	var radius=.445 if type>=2 else .335
 	world.put("trim",Vector3(0,.43,0),Vector3(length,.32,1.31),"202538")
 	if type==2 or type==5:

@@ -46,7 +46,7 @@ func base_charge(t,i,material,condition):
 	if original[1]<condition: return ceili((1.-original[1])*Truss.PRICE[material]*.6)
 	return 0
 
-func update(t,masses,boost):
+func update(t,masses,boost,controller=null):
 	total=0
 	for i in t.bars.size(): total+=charge(t,i,t.bars[i][2],t.health[i])
 	forecast=[]
@@ -54,10 +54,11 @@ func update(t,masses,boost):
 	# Forces are piecewise linear between vehicle crossings of road joints.
 	forecast.resize(t.bars.size())
 	forecast.fill(0.)
-	for offset in Truss.spacing(rush):
+	var layout=[Truss.spacing(rush),Truss.route_length(rush)] if controller==null else controller.layout(rush,masses)
+	for offset in layout[0]:
 		for k in Truss.N+1:
 			var lead_x=-15.+k*Truss.STEP-offset
-			var values=t.loads(Truss.axle_loads(lead_x,masses,rush),boost)
+			var values=t.loads(Truss.layout_loads(lead_x,masses,layout[0],layout[1]),boost)
 			for i in values.size(): forecast[i]=maxf(forecast[i],values[i])
 
 func set_material(t,i,material):

@@ -8,6 +8,8 @@ const RoadEvents=preload("res://road_events.gd")
 var road_event=RoadEvents.new()
 var admitted:=0
 var rush:=false
+const TrafficControl=preload("res://traffic_control.gd")
+var signals=TrafficControl.new()
 var road_phase:=-15.
 var flow_tier:=0
 var desired_fleet:Array=[]
@@ -112,14 +114,16 @@ func fleet_load(tier:int) -> Array:
 		for i in loads.size(): loads[i]*=1.24
 	return loads
 
-func set_fleet(tier:int,phase:float=-15.) -> void:
+func set_fleet(tier:int,phase:float=-15.,state:Dictionary={}) -> void:
 	for car in cars:
 		car.hide()
 		car.queue_free()
 	cars.clear()
 	valley.wheels.clear()
 	valley.shadows.clear()
-	road_phase=phase
+	signals.reset(phase,rush)
+	if not state.is_empty(): signals.restore(state)
+	road_phase=signals.x[1]
 	flow_tier=tier
 	desired_fleet=Progress.kinds(tier)
 	fleet=desired_fleet.duplicate()
@@ -130,8 +134,9 @@ func set_fleet(tier:int,phase:float=-15.) -> void:
 			fleet[i]=road_event.vehicle
 			masses[i]=road_event.special_mass(level)
 		var car=valley.car(fleet[i],i%4,tag)
+		car.set_meta("slot",i)
 		valley.add_child(car)
-		car.position=Vector3(Truss.road_x(road_phase,i,rush),.36,0)
+		car.position=Vector3(signals.x[i],.36,0)
 		cars.append(car)
 
 func update_flow() -> void:
@@ -153,6 +158,7 @@ func update_flow() -> void:
 		masses[i]=road_event.special_mass(level) if tag!="" else Progress.MASS[wanted]*(1.24 if level==5 else 1.)
 		var car=valley.car(fleet[i],i%4,tag)
 		car.position=old.position
+		car.set_meta("slot",i)
 		valley.add_child(car)
 		cars[i]=car
 		old.hide()
@@ -164,8 +170,9 @@ func flow_info() -> Array:
 	var closest:=INF
 	for i in cars.size():
 		var x:float=cars[i].position.x
-		if absf(x)<15.: count+=1
+		if x>=-15. and x<15.: count+=1
 		var distance:=fposmod(-15.-x,Truss.route_length(rush))
+		if distance==0.: distance=Truss.route_length(rush)
 		if distance<closest:
 			closest=distance
 			upcoming=i
@@ -220,10 +227,11 @@ func load_level(index):
 	saved_design=t.snapshot()
 	work.reset_pointer()
 	admitted=clampi(int(data.get("admitted",0)),0,Progress.unlocked(progress.xp))
+	signals=TrafficControl.new()
 	road_event=RoadEvents.new()
 	var event_data:Dictionary=data.get("event",{})
 	road_event.restore(event_data)
-	set_fleet(Progress.unlocked(progress.xp),event_data.get("phase",-15.) if road_event.kind!="" else -15.)
+	set_fleet(Progress.unlocked(progress.xp),event_data.get("phase",-15.) if road_event.kind!="" else -15.,data.get("signals",{}))
 	if data.has("failure"):
 		var failure=data.failure
 		failed_percent=int(failure.percent)
@@ -256,6 +264,7 @@ func remember():
 	if mode!="edit": saved_design=t.snapshot()
 	var entry=saved_design.duplicate(true)
 	entry.event=road_event.snapshot(road_phase)
+	entry.signals=signals.snapshot()
 	entry.merge({"rush":rush,"completed":completed,"admitted":admitted,"traffic":traffic,"approved":approved,"missing":missing})
 	if not failed_pair.is_empty() and mode in ["edit","broken"]:
 		var coords=[]
@@ -265,7 +274,12 @@ func remember():
 
 func rate():
 	var income=(14+level*3)*(1.+.22*upgrades[0])+admitted*(3+2*upgrades[6])
-	return roundi(income)
+	return roundi(income*signals.fare_factor())
+
+func income_per_minute() -> int:
+	if signals.light==TrafficControl.Light.RED: return 0
+	var layout=signals.layout(rush,fleet_load(Progress.unlocked(progress.xp)))
+	return int(rate()*speed()*60.*Truss.OFFSETS.size()/layout[1])
 
 func check_goal() -> void:
 	if completed or traffic*2<GOALS[level] or not approved: return
@@ -380,9 +394,11 @@ func restore():
 	if seconds>=60 and data.get("running",false):
 		rush=records.get(str(level),{}).get("rush",false)
 		admitted=int(records.get(str(level),{}).get("admitted",0))
-		last_income=int(seconds*speed()*Truss.OFFSETS.size()/Truss.route_length(rush)*rate()*.08)
+		signals.reset(-15.,rush)
+		signals.restore(records.get(str(level),{}).get("signals",{}))
+		last_income=int(seconds*income_per_minute()*.08/60.)
 		money+=last_income
-		say("Пока вас не было   +%d монет"%last_income,5)
+		if last_income>0: say("Пока вас не было   +%d монет"%last_income,5)
 
 func navigate_back() -> void:
 	if hud.menu.visible: hud.menu.back()
@@ -461,7 +477,7 @@ func rebuild():
 		planning_tier=maxi(target(),Progress.unlocked(projected.xp))
 		var projected_load=fleet_load(planning_tier)
 		if road_event.accepted: road_event.forecast(self,projected_load,work.rush)
-		work.update(t,projected_load,1.)
+		work.update(t,projected_load,1.,signals)
 	elif mode=="run":
 		road_event.refresh_peak(self)
 	paint(work.forecast if mode=="edit" and work.heat else [])
@@ -476,7 +492,7 @@ func paint(values):
 		beams[i].material_override.albedo_color=color
 
 func weights():
-	return Truss.axle_loads(road_phase,masses,rush)
+	return Truss.position_loads(signals.x,masses)
 
 func build_cost() -> int:
 	return maxi(0,work.total-recovery_credit)
@@ -565,21 +581,24 @@ func drive_step(dt:float) -> void:
 		var wear_scale=3. if road_event.active and road_event.kind=="rain" and not road_event.accepted else 1.
 		t.wear(values,dt*(1.-.14*upgrades[5])*wear_scale)
 	var distance:float=speed()*dt
-	valley.drive(distance)
-	road_phase=wrapf(road_phase+distance,20.-Truss.route_length(rush),20.)
+	signals.advance(distance,dt,rush,fleet)
+	road_phase=signals.x[1]
 	for i in cars.size():
-		var c=cars[i]
-		var old=c.position.x
-		c.position.x=Truss.road_x(road_phase,i,rush)
-		if old<15 and c.position.x>=15:
+		cars[i].position.x=signals.x[i]
+	for wheel in valley.wheels:
+		var slot:int=wheel.get_parent().get_meta("slot")
+		wheel.rotation.z-=signals.moved[slot]/wheel.position.y
+	for i in cars.size():
+		if signals.x[i]-signals.moved[i]<15. and signals.x[i]>=15.:
+			signals.reputation=minf(100.,signals.reputation+2.)
 			approved=true
 			admitted=maxi(admitted,fleet[i])
 			reward=rate()
 			money+=reward
 			traffic+=1
 			popup=1.25
-			check_goal()
 			road_event.crossed(self,i)
+			check_goal()
 
 func clear_failure():
 	recovery_credit=0
@@ -643,9 +662,14 @@ func edit():
 	rebuild()
 	if not failed_pair.is_empty(): recovery_credit=recovery_budget()
 
+func preserve_traffic() -> bool:
+	return failed_pair.is_empty() and (road_event.kind!="" or signals.light!=TrafficControl.Light.GREEN or signals.isolate or not signals.queue.is_empty())
+
 func reset_cars():
+	var preserve:=preserve_traffic()
+	var state:Dictionary=signals.snapshot() if preserve else {}
 	clear_failure()
-	set_fleet(Progress.unlocked(progress.xp),road_phase if road_event.kind!="" else -15.)
+	set_fleet(Progress.unlocked(progress.xp),road_phase if preserve else -15.,state)
 	stress=0
 	mode="run"
 	work.reset_pointer()
@@ -659,6 +683,25 @@ func action(id):
 	work.reset_pointer()
 	duration=0
 	match id:
+		"green","yellow","red","one","heavy","signal_cycle":
+			if mode!="run": return
+			if id=="signal_cycle": id=["yellow","red","green"][signals.light]
+			match id:
+				"green": signals.set_light(TrafficControl.Light.GREEN)
+				"yellow": signals.set_light(TrafficControl.Light.YELLOW)
+				"red": signals.set_light(TrafficControl.Light.RED)
+				"one":
+					signals.set_light(TrafficControl.Light.RED)
+					signals.release_one=true
+				"heavy": signals.isolate=not signals.isolate
+			match id:
+				"one": say("Одна машина, затем красный",1.7)
+				"heavy": say("Тяжёлые машины едут по пустому мосту" if signals.isolate else "Ограничение снято",2.)
+				"red": say("Въезд закрыт  ·  После 12 с ожидания падает репутация",2.5)
+				"yellow": say("Дистанция на въезде от 16 м",1.8)
+				"green": say("Свободный въезд",1.5)
+			road_event.refresh_peak(self)
+			save()
 		"accept_event","skip_event":
 			if mode=="run": road_event.respond(self,id=="accept_event")
 		"quick":
@@ -709,7 +752,10 @@ func action(id):
 			saved_design=t.snapshot()
 			approved=false
 			mode="run"
+			var old_traffic=signals.snapshot()
+			if not preserve_traffic(): signals.reset(-15.,rush)
 			if not save():
+				signals.restore(old_traffic)
 				progress.restore(previous)
 				money+=price
 				first_build=old_flags[0]
@@ -723,7 +769,7 @@ func action(id):
 				return
 			reset_cars()
 			hud.xp.play(self,events,previous.xp)
-			say("Движение открыто • "+Progress.NAMES[flow_tier],2.)
+			say("Въезд закрыт • переключите светофор" if signals.light==TrafficControl.Light.RED else "Движение открыто • "+Progress.NAMES[flow_tier],2.)
 		"cancel":
 			if first_build or not failed_pair.is_empty(): return
 			if missing:
@@ -829,7 +875,8 @@ func check_redundancy():
 	load_level(0)
 	set_fleet(2)
 	road_phase=0.
-	for i in cars.size(): cars[i].position.x=Truss.road_x(road_phase,i,rush)
+	signals.reset(road_phase,rush)
+	for i in cars.size(): cars[i].position.x=signals.x[i]
 	t=Truss.new()
 	t.bars.append([3,13,1])
 	t.health.append(1.)

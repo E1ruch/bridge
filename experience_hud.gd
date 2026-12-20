@@ -128,7 +128,13 @@ func draw_header(h) -> void:
 func vehicle_icon(h,pos:Vector2,kind:int,locked:bool,scale:float=1.) -> void:
 	h.draw_set_transform(pos,0.,Vector2.ONE*scale)
 	var paint:Color=[Color("509cec"),Color("ffefcc"),Color("76c9ca"),Color("ffc25e"),Color("eb963f"),Color("e9614c")][kind]
-	if kind in [1,3]:
+	if kind==0:
+		h.draw_rect(Rect2(-33,-3,64,15),paint)
+		h.draw_colored_polygon([Vector2(-24,-3),Vector2(-13,-16),Vector2(12,-16),Vector2(24,-3)],paint)
+		h.draw_rect(Rect2(-11,-13,10,9),INK)
+		h.draw_rect(Rect2(2,-13,10,9),INK)
+		h.draw_rect(Rect2(26,0,5,5),GOLD)
+	elif kind in [1,3]:
 		h.draw_rect(Rect2(-35,-12,65,25),paint)
 		h.draw_rect(Rect2(-35,6,65,6),Color("ed8842"))
 		for i in 4: h.draw_rect(Rect2(-31+15*i,-9,12,11),Color("34566b"))

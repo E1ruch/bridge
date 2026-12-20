@@ -99,9 +99,17 @@ static func road_x(lead_x:float, slot:int,rush:=false) -> float:
 	return wrapf(lead_x+spacing(rush)[slot],20.-route_length(rush),20.)
 
 static func axle_loads(lead_x:float,masses:Array,rush:=false):
+	return layout_loads(lead_x,masses,spacing(rush),route_length(rush))
+
+static func layout_loads(lead_x:float,masses:Array,offsets:Array,length:float):
+	var positions: Array[float]=[]
+	for offset in offsets: positions.append(wrapf(lead_x+offset,20.-length,20.))
+	return position_loads(positions,masses)
+
+static func position_loads(positions:Array,masses:Array):
 	var weights=[0.,1.,1.,1.,1.,1.,1.,1.,0.]
 	for i in OFFSETS.size():
-		var x=road_x(lead_x,i,rush)
+		var x=positions[i]
 		var u=(x+15.)/STEP
 		if u<0 or u>=N: continue
 		var j=int(u)

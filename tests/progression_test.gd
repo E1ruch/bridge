@@ -17,7 +17,7 @@ func _initialize() -> void:
 	call_deferred("run_all")
 
 func run_all() -> void:
-	for name in ["awards","workshop","unlock","transport","flow_recovery","placement","migration","campaign","pause_menu","main_menu","road_events"]:
+	for name in ["awards","workshop","unlock","transport","flow_recovery","placement","migration","campaign","pause_menu","main_menu","road_events","signal_control"]:
 		if await call(name)!=true: check(false,"Interrupted "+name)
 		if is_instance_valid(g): g.free()
 		for suffix in ["",".tmp",".bak"]:
@@ -374,6 +374,8 @@ func flow_recovery() -> bool:
 	check(g.work.forecast.max()<1. and g.build_cost()==0,"affordable recovery")
 	g.action("run")
 	check(g.mode=="run" and g.money==0 and g.recovery_credit==0 and g.progress.xp>=points and g.traffic==count,"no payout or reset after repair")
+	# Measure ordinary traffic without random weather affecting the repaired bridge.
+	g.road_event.remaining=60.
 	for frame in 950: g._process(.05)
 	check(g.mode=="run" and g.traffic>count,"safe following cycle")
 	g.action("edit")
@@ -388,6 +390,7 @@ func flow_recovery() -> bool:
 	start()
 	check(g.rush and g.mode=="run","rush restored")
 	var before:int=g.traffic
+	g.road_event.remaining=60.
 	for frame in 750: g._process(.05)
 	check(g.mode=="run" and g.traffic==before+10,"one full rush cycle")
 	return true
@@ -492,4 +495,93 @@ func road_events() -> bool:
 	check(g.t.health==health,"flood protection")
 	g.begin_failure(g.t.loads(g.weights(),1.))
 	check(e.kind=="" and e.slots.is_empty(),"collapse clears event")
+	return true
+
+func signal_control() -> bool:
+	start()
+	g.action("template")
+	g.money=5000
+	for b in g.t.bars: b[2]=2
+	g.progress.xp=900
+	g.rebuild()
+	g.action("run")
+	g.completed=true
+	g.admitted=5
+	g.road_event.remaining=999.
+	g.action("red")
+	var on_deck:int=g.flow_info()[0]
+	var before=g.traffic
+	for frame in 1000: g._process(.05)
+	var c=g.signals
+	check(g.traffic==before+on_deck and g.flow_info()[0]==0,"red drains only committed traffic")
+	check(c.queue.size()==10 and c.reputation<80. and g.income_per_minute()==0,"red queues entire lane with waiting cost")
+	g.road_event.warn(g,"peak")
+	g.action("accept_event")
+	var held_money=g.money
+	for frame in 580: g._process(.05)
+	check(g.money==held_money and g.road_event.kind=="","closed bridge cannot earn rush bonus")
+	check(g.weights()==[0.,1.,1.,1.,1.,1.,1.,1.,0.],"queue has no load")
+	var stopped=c.x.duplicate()
+	var wheel=g.valley.wheels[0].rotation.z
+	g._process(.25)
+	check(c.x==stopped and g.valley.wheels[0].rotation.z==wheel,"stopped wheels and cars")
+	g.action("pause")
+	var delay=c.longest()
+	g._process(2.)
+	check(c.longest()==delay,"paused queue timer")
+	g.hud.menu.back()
+	g.action("edit")
+	g.action("cancel")
+	check(c.x==stopped and c.light==c.Light.RED,"editor preserves queue")
+	g.save()
+	g.free()
+	start()
+	c=g.signals
+	check(c.queue.size()==10 and c.light==c.Light.RED and c.longest()>=delay-.01,"queue restored")
+	g.road_event.remaining=999.
+	g.action("one")
+	before=g.traffic
+	for frame in 400: g._process(.05)
+	check(g.traffic==before+1 and not c.release_one and c.queue.size()==10,"one car crosses then gate shuts")
+	g.action("yellow")
+	var initial_reputation=c.reputation
+	var widest:=0
+	var min_gap:=INF
+	for frame in 1600:
+		g._process(.05)
+		if frame<350: continue
+		var xs=c.x.filter(func(x): return absf(x)<15.)
+		xs.sort()
+		widest=maxi(widest,xs.size())
+		for j in range(1,xs.size()): min_gap=minf(min_gap,xs[j]-xs[j-1])
+	check(widest==2 and min_gap>=15.99,"yellow spaces traffic")
+	check(c.reputation>initial_reputation,"traffic rebuilds reputation")
+	g.action("heavy")
+	g.action("green")
+	var isolated:=true
+	var heavy_seen:=false
+	for frame in 2100:
+		g._process(.05)
+		if frame<350: continue
+		for i in c.x.size():
+			if absf(c.x[i])<15. and g.fleet[i]>=2:
+				heavy_seen=true
+				if g.flow_info()[0]!=1: isolated=false
+	check(isolated and heavy_seen,"heavy vehicles cross alone")
+	g.action("heavy")
+	for frame in 2000: g._process(.05)
+	check(c.queue.is_empty() and g.mode=="run","green clears queue")
+	g.action("red")
+	for frame in 900: g._process(.05)
+	g.road_event.warn(g,"convoy")
+	g.action("accept_event")
+	for frame in 260: g._process(.05)
+	check(g.road_event.in_transit() and g.road_event.slots.size()==3,"convoy joins red queue")
+	for i in g.road_event.slots:
+		check(g.cars[i].get_meta("event","")=="convoy" and c.x[i]< -15.,"queued convoy matches vehicle")
+	g.action("green")
+	for frame in 1400:
+		g._process(.05)
+		if not g.road_event.in_transit(): break
+	check(g.road_event.kind=="" and g.mode=="run","queued convoy completes")
 	return true

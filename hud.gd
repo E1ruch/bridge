@@ -114,7 +114,7 @@ func _draw():
 	draw_line(Vector2(196,36),Vector2(196,64),Color("4a6070"),2)
 	if g.mode=="edit":
 		label(201,57,131,"−%d"%g.build_cost(),20,GOLD)
-	else: label(201,57,131,"+%d / мин"%int(g.rate()*g.speed()*60*g.Truss.OFFSETS.size()/g.Truss.route_length(g.rush)),18,GREEN)
+	else: label(201,57,131,"+%d / мин"%g.income_per_minute(),18,GREEN)
 	if g.mode in ["run","broken"]:
 		xp.draw_header(self)
 		xp.draw_effect(self)
@@ -130,9 +130,7 @@ func _draw():
 		xp.vehicle_icon(self,Vector2(1005,46),g.target(),false)
 		label(1047,57,127,"%d / %d"%[mini(g.traffic,g.GOALS[g.level]),g.GOALS[g.level]] if not g.completed else "Готово",20,GREEN if g.completed else GOLD)
 		var flow=g.flow_info()
-		panel(Rect2(24,91,318,60),NAVY,20)
-		xp.vehicle_icon(self,Vector2(70,118),flow[3],false,.75)
-		label(108,128,222,("Группа ×%d"%flow[1] if flow[1]>1 else "Одна машина")+"  ·  %d с"%flow[2],18,GOLD if flow[1]>=3 else LIGHT)
+		draw_controls(flow)
 		panel(Rect2(24,618,277,76))
 		label(92,648,99,"Авто  %d"%flow[0],17,LIGHT)
 		symbol("heat",Vector2(73,641),LIGHT)
@@ -142,8 +140,8 @@ func _draw():
 		bar.size.x*=clampf(g.stress,0.,1.)
 		if bar.size.x>1:
 			draw_style_box(bar_style(GREEN if g.stress<.72 else GOLD),bar)
-		btn("edit",542,618,92,"",true,76)
-		btn("shop",646,618,92,"",false,76)
+		btn("edit",315,618,76,"",true,76)
+		btn("shop",402,618,76,"",false,76)
 		btn("map",1164,618,92,"",g.completed,76)
 		if g.road_event.kind!="": draw_event(g.road_event)
 		if g.work.selected>=0: draw_inspector(g.work.selected)
@@ -178,6 +176,65 @@ func _draw():
 		var y=95 if g.mode=="edit" else 539
 		panel(Rect2(230,y,820,54))
 		label(230,y+35,820,g.notice,21,GOLD)
+
+const LIGHT_COLORS:=[Color("68e4a5"), Color("ffd365"), Color("ff7566")]
+const LIGHT_IDS:=["green","yellow","red"]
+
+func draw_controls(flow:Array) -> void:
+	var g=game
+	var ctrl=g.signals
+	var waiting:int=ctrl.queue.size()
+	var seconds:=floori(ctrl.longest())
+	panel(Rect2(24,91,318,60),NAVY,20)
+	if waiting:
+		label(31,127,178,"Очередь  ·  %d"%waiting,19,GOLD)
+		label(211,127,122,"%d с"%seconds,19,Color("ff907c") if seconds>=ctrl.GRACE and ctrl.light==ctrl.Light.RED else LIGHT)
+		panel(Rect2(101,162,241,78),NAVY,16)
+		for j in mini(waiting,5):
+			var idx:int=ctrl.queue[j]
+			var pos:=Vector2(128+46*j,184)
+			xp.vehicle_icon(self,pos,g.fleet[idx],false,.51)
+			if idx in g.road_event.slots: draw_circle(pos+Vector2(16,-9),4,GOLD)
+		label(103,228,237,"Репутация  %d%%"%roundi(ctrl.reputation),17,GREEN if ctrl.reputation>=80. else GOLD)
+	else:
+		xp.vehicle_icon(self,Vector2(70,118),flow[3],false,.75)
+		label(108,128,222,("Группа ×%d"%flow[1] if flow[1]>1 else "Одна машина")+"  ·  %d с"%flow[2],18,GOLD if flow[1]>=3 else LIGHT)
+		if ctrl.reputation<99.5:
+			panel(Rect2(101,162,241,41),NAVY,16)
+			label(103,189,237,"Репутация  %d%%"%roundi(ctrl.reputation),17,GREEN if ctrl.reputation>=80. else GOLD)
+
+	# Roadside signal doubles as a shortcut. Keep it above traffic and the left support.
+	var deck=g.camera.unproject_position(Vector3(-15.,.35,1.4))
+	var pole=Vector2(deck.x-18.,deck.y)
+	draw_line(pole,Vector2(pole.x,239),NAVY,8,true)
+	draw_line(pole,Vector2(pole.x,239),Color("91aaba"),3,true)
+	panel(Rect2(pole.x-22,164,44,106),Color("132334"),14)
+	hits["signal_cycle"]=Rect2(pole.x-30,158,60,117)
+	var lit:int=ctrl.light
+	if ctrl.release_one: lit=0
+	for i in 3:
+		var lamp=Vector2(pole.x,249-32*i)
+		if lit==i: draw_circle(lamp,16,Color(LIGHT_COLORS[i],.25),true,-1,true)
+		draw_circle(lamp,11,LIGHT_COLORS[i] if lit==i else Color("405362"),true,-1,true)
+		if lit==i: draw_circle(lamp+Vector2(-3,-3),3,Color.WHITE,true,-1,true)
+
+	panel(Rect2(493,618,270,76))
+	for i in 3:
+		var rect=Rect2(500+86*i,625,84,62)
+		var selected:bool=ctrl.light==i
+		hits[LIGHT_IDS[i]]=rect
+		if selected: panel(rect,LIGHT_COLORS[i],14)
+		var color=NAVY if selected else LIGHT_COLORS[i]
+		var at=rect.get_center()+Vector2(0,-10)
+		match i:
+			0: draw_colored_polygon([at+Vector2(-7,-10),at+Vector2(10,0),at+Vector2(-7,10)],color)
+			1:
+				for x in [-9,9]: draw_line(at+Vector2(x,-8),at+Vector2(x,8),color,4,true)
+				draw_line(at-Vector2(4,0),at+Vector2(4,0),color,3,true)
+			2: draw_rect(Rect2(at-Vector2(8,8),Vector2(16,16)),color)
+		label(rect.position.x,677,84,["Пуск","Реже","Стоп"][i],16,color)
+	btn("one",775,618,177,"Пропускаю…" if ctrl.release_one else "Пропустить 1",ctrl.release_one,76,18)
+	btn("heavy",964,618,187,"Тяжёлые по 1",ctrl.isolate,76,18)
 
 func draw_event(event) -> void:
 	var hazard:bool=event.PROTECTION.has(event.kind)

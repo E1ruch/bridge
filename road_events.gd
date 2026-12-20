@@ -18,15 +18,18 @@ var slots:Array[int]=[]
 var vehicle:=0
 var bonus:=0
 var peak:=0
+var peak_crossings:=0
+const PEAK_GOAL:=4
 var forecast_in:=0.
 var rng:=RandomNumberGenerator.new()
 
 func snapshot(phase:float) -> Dictionary:
 	return {"kind":kind,"remaining":remaining,"active":active,"accepted":accepted,
-		"last":last,"slots":slots.duplicate(),"vehicle":vehicle,"bonus":bonus,"phase":phase}
+		"peak_crossings":peak_crossings,"last":last,"slots":slots.duplicate(),"vehicle":vehicle,"bonus":bonus,"phase":phase}
 
 func restore(data:Dictionary) -> void:
 	last=data.get("last","")
+	peak_crossings=int(data.get("peak_crossings",0))
 	remaining=clampf(data.get("remaining",30.),0.,60.)
 	kind=data.get("kind","")
 	if not TITLES.has(kind):
@@ -51,6 +54,7 @@ func available(g) -> Array:
 
 func warn(g,id:String) -> void:
 	kind=id
+	peak_crossings=0
 	remaining=WARNING
 	active=false
 	accepted=false
@@ -106,18 +110,18 @@ func special(i:int) -> String:
 func special_mass(region:int) -> float:
 	return Progress.MASS[vehicle]*(1.24 if region==5 else 1.)*(1.25 if kind=="cargo" else 1.)
 
-func dispatch_slots(phase:float,rush:bool) -> Array[int]:
+func dispatch_slots(positions:Array) -> Array[int]:
 	# Replace vehicles only on the approach, fully outside the camera.
 	var best:=INF
 	var first:=0
 	var count:=3 if kind=="convoy" else 1
 	for i in Truss.OFFSETS.size():
-		var x:=Truss.road_x(phase,i,rush)
+		var x:=float(positions[i])
 		if x> -21.: continue
 		var cost:=-x
 		var previous:=x
 		for j in range(1,count):
-			var behind:=Truss.road_x(phase,(i+j)%Truss.OFFSETS.size(),rush)
+			var behind:=float(positions[(i+j)%Truss.OFFSETS.size()])
 			if behind>=previous: cost=INF
 			if previous-behind>10.1: cost+=40.
 			previous=behind
@@ -130,7 +134,7 @@ func dispatch_slots(phase:float,rush:bool) -> Array[int]:
 
 func forecast(g,loads:Array,rush:bool) -> Array:
 	if kind in DELIVERY:
-		var pending:=slots if active else dispatch_slots(g.road_phase+remaining*g.speed(),rush)
+		var pending:=slots if active else dispatch_slots(g.signals.projected(remaining,g.speed(),rush,g.fleet))
 		for i in pending: loads[i]=maxf(loads[i],special_mass(g.level))
 	return loads
 
@@ -139,7 +143,7 @@ func refresh_peak(g) -> void:
 	if not kind in DELIVERY or active or not g.t.stable: return
 	var survey=preload("res://workshop.gd").new()
 	survey.rush=g.rush
-	survey.update(g.t,forecast(g,g.fleet_load(g.flow_tier),g.rush),1.)
+	survey.update(g.t,forecast(g,g.fleet_load(g.flow_tier),g.rush),1.,g.signals)
 	peak=ceili(survey.forecast.max()*100.)
 	forecast_in=1.
 
@@ -185,20 +189,23 @@ func tick(g,dt:float) -> void:
 		active=true
 		remaining=DURATION
 		if kind in DELIVERY:
-			slots=dispatch_slots(g.road_phase,g.rush)
+			slots=dispatch_slots(g.signals.x)
 			g.update_flow()
 	g.save()
 
 func crossed(g,slot:int) -> void:
+	if active and kind=="peak": peak_crossings+=1
 	if not in_transit() or slot not in slots: return
 	slots.erase(slot)
 	if slots.is_empty(): finish(g)
 
 func finish(g) -> void:
+	var missed:=kind=="peak" and peak_crossings<PEAK_GOAL
 	var payout:=bonus
 	var title:String=TITLES[kind]
 	reset()
-	if payout>0:
+	if missed: g.say("Час пик • недостаточно проездов для бонуса")
+	elif payout>0:
 		g.money+=payout
 		g.say("%s  •  +%d монет"%[title,payout],3.)
 	else: g.say(title+" • угроза миновала")
@@ -209,7 +216,7 @@ func detail() -> String:
 		"rain": return "Износ ×3"
 		"flood": return "Износ нижних балок"
 		"incident": return "−12% состояния секции"
-		"peak": return "Поток ×2 на 16 с"
+		"peak": return "Поток ×2  ·  %d/%d авто"%[mini(PEAK_GOAL,peak_crossings),PEAK_GOAL] if active else "4 авто за 16 с  ·  ×2"
 		"convoy": return "3 грузовика"
 		"ambulance": return "Доставьте бригаду"
 		_: return "Вес +25%  ·  ×3"
