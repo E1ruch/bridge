@@ -164,9 +164,12 @@ func build(level):
 					put("box",sill+Vector3(0,-.21,.06),Vector3(.41,.058,.1),"edcf9f")
 		flush(block)
 		town.append(block)
+	# The build grid extends down to y=-6.3 even at x=±15.
+	# Keep the front of the masonry behind the recessed girder web
+	# (z=1.31-.09-.19), and foreground rocks outside the end plates.
 	for side in [-1,1]:
 		for j in 20:
-			var ledge=Vector3(side*rng.randf_range(16.35,17.8),rng.randf_range(-2.7,-1.9),rng.randf_range(3.3,12))
+			var ledge=Vector3(side*rng.randf_range(17.45,18.9),rng.randf_range(-2.7,-1.9),rng.randf_range(3.3,12))
 			put("rock",ledge-Vector3.UP*3.8,Vector3(2.7,7.6,2.63),Color(pal[1]).lightened(rng.randf()*.22),Vector3(0,j,.13*side))
 			put("rock",ledge,Vector3(2.4,.22,2.33),pal[0])
 			if j%3==0: tree(ledge,rng.randf_range(.58,.93),pal[2])
@@ -174,10 +177,10 @@ func build(level):
 		put("box",Vector3(22*side,-.17,-5.7),Vector3(13.13,.45,14.18),pal[0])
 		for i in 70:
 			var p=Vector3(side*rng.randf_range(14.4,18),rng.randf_range(-7,-2),rng.randf_range(-12,13))
-			if p.z>-.85:
+			if p.z> -2.:
 				# Leave the bearings and both bottom end plates clear.
-				if p.y-.211*p.z > -5.0:
-					p.x=side*maxf(absf(p.x),17.1)
+				if p.y-.211*p.z > -8.5:
+					p.x=side*maxf(absf(p.x),18.6)
 					p.y=minf(p.y,-3.15+.16*p.z)
 			put("rock",p-Vector3.UP*3,Vector3(3.9,6,3.8),Color(pal[1]).lightened(rng.randf()*.26),Vector3(0,rng.randf(),.14*side))
 			if i%3==0: tree(p,.73,pal[2])
@@ -189,12 +192,12 @@ func build(level):
 			tree(Vector3(side*rng.randf_range(15.8,21),0,rng.randf_range(-12,-2)),rng.randf_range(1,2.35),pal[2])
 		# Framing pines and a shelf below the bridge bearings.
 		for j in 5:
-			var shelf=Vector3(side*(12.42+j*.9),-5.65+sin(j*3.7)*.4,8.+j*.56)
+			var shelf=Vector3(side*(16.95+j*.9),-5.65+sin(j*3.7)*.4,8.+j*.56)
 			put("rock",shelf-Vector3.UP*1.55,Vector3(2.5,3.15,2.65),Color(pal[1]).darkened(.16),Vector3(.12,j,.05))
 			put("rock",shelf,Vector3(2.21,.17,2.34),pal[0])
 			tree(shelf,[.72,1.15,.84,1.54,.99][j],pal[2])
 		for j in 14:
-			var foot=Vector3(side*(15.9+cos(j)*.7),-4.1+.44*cos(j*2.7),6.5+.43*j)
+			var foot=Vector3(side*(17.95+cos(j)*.7),-4.1+.44*cos(j*2.7),6.5+.43*j)
 			put("rock",foot-Vector3.UP*2.,Vector3(2.4,4.,2.8),Color(pal[1]).lightened(.1),Vector3(.1,j,.09))
 			put("rock",foot,Vector3(2.17,.16,2.52),pal[0])
 			if j%3==0: tree(foot,.65+.16*sin(j),pal[2])
@@ -203,11 +206,11 @@ func build(level):
 			var span=rng.randf_range(.45,1.26)
 			put("rock",rock,Vector3(span,span*.7,span*1.2),Color(pal[1]).lightened(.27),Vector3(.18,j,.32))
 		for row in 6:
-			put("box",Vector3(16.03*side,-.33-row*.61,-.58),Vector3(2.38,.595,3.8),["b69c85","ac927c"][row%2])
-		put("box",Vector3(15.95*side,.11,-.57),Vector3(2.42,.28,3.9),"d4bda1")
-		put("box",Vector3(14.45*side,-3.67,0),Vector3(3.98,.43,4.7),"c4ac92")
-		put("box",Vector3(14.64*side,-4.74,0),Vector3(3.17,1.76,4.35),"927966")
-		put("box",Vector3(14.5*side,-2.36,0),Vector3(1.01,2.09,2.2),"957d6c",Vector3(0,0,-.45*side))
+			put("box",Vector3(16.03*side,-.33-row*.61,-.96),Vector3(2.38,.595,3.8),["b69c85","ac927c"][row%2])
+		put("box",Vector3(15.95*side,.11,-1.),Vector3(2.42,.28,3.9),"d4bda1")
+		put("box",Vector3(14.45*side,-3.67,-.72),Vector3(3.98,.43,3.26),"c4ac92")
+		put("box",Vector3(14.64*side,-4.74,-.69),Vector3(3.17,1.76,2.97),"927966")
+		put("box",Vector3(14.5*side,-2.36,-.23),Vector3(1.01,2.09,2.2),"957d6c",Vector3(0,0,-.45*side))
 		put("box",Vector3(20*side,.22,0),Vector3(10,.25,3),"505966")
 		# Foreground pines hide the ends of the traffic loop on wide phones.
 		for j in 9:
