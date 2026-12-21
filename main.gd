@@ -9,6 +9,8 @@ const Tutorial=preload("res://tutorial.gd")
 var lesson=Tutorial.new()
 const RoadEvents=preload("res://road_events.gd")
 var road_event=RoadEvents.new()
+const Contracts=preload("res://contracts.gd")
+var contracts=Contracts.new()
 var admitted:=0
 var rush:=false
 const TrafficControl=preload("res://traffic_control.gd")
@@ -241,6 +243,8 @@ func load_level(index):
 	var event_data:Dictionary=data.get("event",{})
 	road_event.restore(event_data)
 	set_fleet(Progress.unlocked(progress.xp),event_data.get("phase",-15.) if road_event.kind!="" else -15.,data.get("signals",{}))
+	contracts=Contracts.new()
+	contracts.restore(data.get("contracts",{}),level,flow_tier)
 	if data.has("failure"):
 		var failure=data.failure
 		failed_percent=int(failure.percent)
@@ -274,6 +278,7 @@ func remember():
 	var entry=saved_design.duplicate(true)
 	entry.event=road_event.snapshot(road_phase)
 	entry.signals=signals.snapshot()
+	entry.contracts=contracts.snapshot()
 	entry.merge({"rush":rush,"completed":completed,"admitted":admitted,"traffic":traffic,"approved":approved,"missing":missing})
 	if not failed_pair.is_empty() and mode in ["edit","broken"]:
 		var coords=[]
@@ -418,7 +423,7 @@ func restore():
 
 func navigate_back() -> void:
 	if hud.menu.visible: hud.menu.back()
-	elif mode in ["shop","map"]: action("close")
+	elif mode in ["shop","map","contracts"]: action("close")
 	else: hud.menu.open()
 
 func _notification(what):
@@ -551,7 +556,7 @@ func _process(dt):
 	duration-=dt
 	popup-=dt
 	hud.queue_redraw()
-	if mode in ["shop","map"]: return
+	if mode in ["shop","map","contracts"]: return
 	hud.xp.advance(dt)
 	if mode=="run" and not lesson.active: road_event.tick(self,dt)
 	var flood:float=(crash.water_y+7.3)/4.4 if mode=="broken" else road_event.intensity("flood")
@@ -604,7 +609,13 @@ func drive_step(dt:float) -> void:
 		var wear_scale=3. if road_event.active and road_event.kind=="rain" and not road_event.accepted else 1.
 		t.wear(values,dt*(1.-.14*upgrades[5])*wear_scale)
 	var distance:float=speed()*dt
+	var single:bool=signals.release_one
+	var was_ready:bool=contracts.ready()
+	var before_count:int=traffic
 	signals.advance(distance,dt,rush,fleet)
+	if signals.reputation<95.: contracts.interrupt("rating")
+	if single and not signals.release_one and contracts.active=="manual" and not contracts.ready():
+		contracts.advance(self)
 	if lesson.active: signals.reputation=100.
 	road_phase=signals.x[1]
 	for i in cars.size():
@@ -623,10 +634,13 @@ func drive_step(dt:float) -> void:
 			sound.cue("coin")
 			traffic+=1
 			popup=1.25
+			if not lesson.active: contracts.crossed(self,fleet[i])
 			road_event.crossed(self,i)
 			if lesson.active:
 				if traffic==1: save()
 			else: check_goal()
+	if (not was_ready and contracts.ready()) or (before_count<Contracts.TASKS.traffic.goal and traffic>=Contracts.TASKS.traffic.goal):
+		save()
 
 func clear_failure(preserve_history:=false):
 	crash.clear_bursts()
@@ -640,6 +654,7 @@ func clear_failure(preserve_history:=false):
 
 func begin_failure(values):
 	sound.cue("fall")
+	contracts.interrupt("collapse")
 	clear_failure(true)
 	crash.capture(self,values)
 	hud.xp.clear_effect()
@@ -743,6 +758,10 @@ func action(id):
 	if id=="pause":
 		hud.menu.open()
 		return
+	if mode=="contracts":
+		if id=="close": mode="run"
+		else: contracts.choose(self,id)
+		return
 	if mode=="broken":
 		match id:
 			"review": show_review()
@@ -813,6 +832,8 @@ func action(id):
 			t.health[idx]=1.
 			money-=price
 			var events=progress.commit(level,t,work.baseline)
+			var old_progress:int=contracts.progress
+			contracts.interrupt("build")
 			var held:int=lesson.pending
 			if held>0:
 				progress.xp+=held
@@ -821,6 +842,7 @@ func action(id):
 			rebuild()
 			if not save():
 				lesson.pending=held
+				contracts.progress=old_progress
 				money+=price
 				progress.restore(previous)
 				t.restore(before)
@@ -845,6 +867,8 @@ func action(id):
 			var previous=progress.snapshot()
 			var old_flags=[first_build,missing,approved,rush]
 			var old_design=saved_design
+			var old_progress:int=contracts.progress
+			if t.snapshot()!=saved_design: contracts.interrupt("build")
 			var events=progress.commit(level,t,work.baseline)
 			if lesson.active: lesson.defer_xp(self,events)
 			rush=work.rush
@@ -866,6 +890,7 @@ func action(id):
 				approved=old_flags[2]
 				rush=old_flags[3]
 				saved_design=old_design
+				contracts.progress=old_progress
 				mode="edit"
 				remember()
 				say("Не удалось сохранить. Монеты не списаны")
@@ -921,6 +946,12 @@ func action(id):
 			elif id!="remove":
 				hud.placed([t.points[t.bars[idx][0]],t.points[t.bars[idx][1]]])
 			if id!="remove": work.selected=idx
+		"contracts":
+			if mode!="run" or lesson.active: return
+			contracts.message=""
+			contracts.save_failed=false
+			contracts.confirming=false
+			mode=id
 		"map": mode=id
 		"shop":
 			mode="shop"

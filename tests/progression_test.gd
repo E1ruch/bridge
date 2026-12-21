@@ -17,7 +17,7 @@ func _initialize() -> void:
 	call_deferred("run_all")
 
 func run_all() -> void:
-	for name in ["awards","workshop","unlock","transport","flow_recovery","placement","mobile_layout","migration","campaign","pause_menu","main_menu","road_events","signal_control","lesson_flow","crash_review"]:
+	for name in ["awards","workshop","unlock","transport","flow_recovery","placement","mobile_layout","migration","campaign","pause_menu","main_menu","road_events","signal_control","lesson_flow","crash_review","contracts"]:
 		if await call(name)!=true: check(false,"Interrupted "+name)
 		if is_instance_valid(g): g.free()
 		for suffix in ["",".tmp",".bak"]:
@@ -495,6 +495,7 @@ func road_events() -> bool:
 			g._process(.05)
 			if not e.in_transit(): break
 		check(g.mode=="run" and e.kind=="" and g.money==before+(g.traffic-count)*g.rate()+reward,"exact reward "+name)
+	check(g.contracts.deliveries==3 and g.contracts.available("dispatch",g.traffic),"completed deliveries count toward region")
 	e.warn(g,"peak")
 	var normal=g.speed()
 	g.action("accept_event")
@@ -747,4 +748,119 @@ func crash_review() -> bool:
 	var worn=Game.CrashReview.new()
 	worn.capture(g,loads)
 	check(worn.repaired_peak<=1. and worn.advice.begins_with("Отремонтируйте"),"repair when wear alone is decisive")
+	return true
+
+func contracts() -> bool:
+	start()
+	g.action("template")
+	g.t.bars[21][2]=2
+	g.action("run")
+	g.action("contracts")
+	var board=g.contracts
+	var first=board.offers.duplicate()
+	check(first==["safe","manual","rating"],"first three local offers")
+	var positions=g.signals.snapshot()
+	var remaining:float=g.road_event.remaining
+	g._process(90.)
+	check(g.mode=="contracts" and g.signals.snapshot()==positions and remaining==g.road_event.remaining,"board pauses traffic and events")
+	g.navigate_back()
+	check(g.mode=="run","back from board")
+	g.action("contracts")
+	g.action("take_freight")
+	check(board.active=="" and g.mode=="contracts","reject unavailable job")
+	g.action("take_safe")
+	for frame in 340: g._process(.05)
+	check(board.progress==g.traffic and board.progress>0,"real crossings advance job")
+	var count:int=board.progress
+	g.save()
+	g.free()
+	start()
+	board=g.contracts
+	check(board.active=="safe" and board.progress==count and board.offers==first,"resume in progress")
+	g.road_event.remaining=60.
+	for frame in 1200:
+		g._process(.05)
+		if board.ready(): break
+	check(board.ready() and board.progress==12,"safe streak completed")
+	g.action("contracts")
+	var balance:int=g.money
+	g.save_blocked=true
+	g.action("claim_job")
+	check(board.ready() and g.money==balance and board.finished==0,"reward write failure rolls back")
+	g.save_blocked=false
+	g.action("claim_job")
+	g.action("claim_job")
+	check(g.money==balance+70 and board.finished==1 and board.active=="","job reward exactly once")
+	check(board.offers==["rush","budget","rain"],"replace all offers")
+	g.action("take_budget")
+	board.crossed(g,0)
+	check(board.progress==1 and board.cost(g.t)==1430,"full design price within limit")
+	g.t.bars[1][2]=2
+	g.t.bars[2][2]=2
+	g.t.bars[3][2]=2
+	board.crossed(g,0)
+	check(board.progress==1,"over-budget design excluded")
+	g.action("contracts")
+	g.action("drop_job")
+	check(board.active=="budget","confirm cancellation first")
+	g.action("cancel_job")
+	g.action("drop_job")
+	check(board.progress==0 and board.active=="" and board.finished==1,"cancel without losing prior wins")
+	g.traffic=25
+	g.action("task_traffic")
+	g.action("task_traffic")
+	check(g.money==balance+130,"regional bonus once")
+	g.free()
+	start()
+	board=g.contracts
+	check("traffic" in board.claimed and not board.available("traffic",25) and board.finished==1,"claims persist")
+	g.remember()
+	g.load_level(1)
+	check(g.contracts.finished==0 and g.contracts.claimed.is_empty(),"separate region")
+	g.load_level(0)
+	check(g.contracts.finished==1 and "traffic" in g.contracts.claimed,"return to region")
+	g.new_game()
+	g.action("skip_lesson")
+	g.action("template")
+	g.t.bars[21][2]=2
+	g.action("run")
+	board=g.contracts
+	check(board.claimed.is_empty() and board.finished==0,"fresh jobs on restart")
+	g.action("contracts")
+	g.action("take_manual")
+	g.action("one")
+	g.action("one")
+	check(board.progress==0,"no reward for tapping single")
+	for frame in 240: g._process(.05)
+	check(board.progress==1,"one real manual entry")
+	board.active="rating"
+	g.signals.reputation=94.
+	g._process(.05)
+	check(board.progress==0,"low reputation breaks streak")
+	board.active="rush"
+	board.crossed(g,0)
+	check(board.progress==0,"normal traffic excluded")
+	g.rush=true
+	board.crossed(g,0)
+	check(board.progress==1,"dense flow counted")
+	board.active="rain"
+	g.valley.rain.emitting=false
+	board.crossed(g,0)
+	g.valley.rain.emitting=true
+	board.crossed(g,0)
+	check(board.progress==2,"rain only")
+	board.active="freight"
+	board.crossed(g,1)
+	board.crossed(g,2)
+	check(board.ready(),"heavy vehicles only")
+	board.interrupt("collapse")
+	check(board.ready(),"earned reward survives collapse")
+	board.active="endurance"
+	g.work.selected=3
+	g.action("quick")
+	check(board.progress==0,"bridge work restarts endurance")
+	board.active="safe"
+	board.progress=5
+	g.begin_failure(g.t.loads(g.weights(),1.))
+	check(board.progress==0 and board.active=="safe","collapse restarts safe streak")
 	return true

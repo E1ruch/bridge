@@ -202,6 +202,7 @@ func crossed(g,slot:int) -> void:
 
 func finish(g) -> void:
 	var missed:=kind=="peak" and peak_crossings<PEAK_GOAL
+	if kind in DELIVERY and accepted and slots.is_empty(): g.contracts.deliveries+=1
 	var payout:=bonus
 	var title:String=TITLES[kind]
 	reset()

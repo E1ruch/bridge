@@ -13,6 +13,7 @@ const GREEN=Color("82e4b7")
 const LIGHT=Color("c8d9dd")
 var font=FontVariation.new()
 var styles={}
+var board=preload("res://contract_board.gd").new()
 var xp=preload("res://experience_hud.gd").new()
 var menu=preload("res://pause_menu.gd").new()
 var shop=preload("res://upgrade_shop.gd").new()
@@ -154,6 +155,9 @@ func _draw():
 	hits.clear()
 	var g=game
 	if menu.visible or g.mode=="shop": return
+	if g.mode=="contracts":
+		board.draw(self,g.contracts)
+		return
 	if g.mode=="edit":
 		draw_rect(screen,Color(.02,.08,.19,.32))
 	panel(Rect2(24,22,318,56),NAVY,25)
@@ -180,6 +184,7 @@ func _draw():
 			draw_controls(g.flow_info())
 			g.lesson.draw(self)
 			return
+		board.tracker(self,g.contracts)
 		panel(Rect2(956,22,225,56),NAVY,25)
 		xp.vehicle_icon(self,Vector2(1005,46),g.target(),false)
 		label(1047,57,127,"%d / %d"%[mini(g.traffic,g.GOALS[g.level]),g.GOALS[g.level]] if not g.completed else "Готово",20,GREEN if g.completed else GOLD)

@@ -75,7 +75,7 @@ func advance(g,dt:float) -> void:
 	for id in cooldown: cooldown[id]=maxf(0.,cooldown[id]-dt)
 	duck=maxf(0.,duck-dt)
 	var title:bool=g.title_scene!=null
-	var paused:bool=not title and (g.hud.menu.visible or g.mode in ["shop","map"])
+	var paused:bool=not title and (g.hud.menu.visible or g.mode in ["shop","map","contracts"])
 	var moving:bool=title or (not paused and g.mode=="run")
 	var weight:=1.-exp(-dt*4.)
 	var world:=.1 if paused else 1.
