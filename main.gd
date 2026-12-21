@@ -46,7 +46,9 @@ var stress=0.0
 var work=preload("res://workshop.gd").new()
 var first_build=false
 var draft={}
-var failure_time=0.0
+const CrashReview=preload("res://crash_review.gd")
+var crash=CrashReview.new()
+var failure_time:=0.
 var failed_pair=[]
 var failed_x=0.0
 var failed_percent=0
@@ -192,6 +194,9 @@ func flow_info() -> Array:
 	return [count,group,ceili(closest/speed()),heaviest]
 
 func show_title_scene() -> void:
+	camera.h_offset=0.
+	camera.v_offset=0.
+	crash.clear_bursts()
 	bridge.hide()
 	title_scene=TitleScene.new()
 	valley.add_child(title_scene)
@@ -281,6 +286,7 @@ func rate():
 	return roundi(income*signals.fare_factor())
 
 func income_per_minute() -> int:
+	if mode=="broken": return 0
 	if signals.light==TrafficControl.Light.RED: return 0
 	var layout=signals.layout(rush,fleet_load(Progress.unlocked(progress.xp)))
 	return int(rate()*speed()*60.*Truss.OFFSETS.size()/layout[1])
@@ -441,6 +447,7 @@ func point(i):
 	return Vector3(p.x,p.y,1.31)
 
 func rebuild():
+	crash.reset_history()
 	for c in bridge.get_children():
 		bridge.remove_child(c)
 		c.queue_free()
@@ -547,7 +554,8 @@ func _process(dt):
 	if mode in ["shop","map"]: return
 	hud.xp.advance(dt)
 	if mode=="run" and not lesson.active: road_event.tick(self,dt)
-	valley.animate(dt,mini(2,traffic/6),mode=="edit",road_event.intensity("rain"),road_event.intensity("flood"))
+	var flood:float=(crash.water_y+7.3)/4.4 if mode=="broken" else road_event.intensity("flood")
+	valley.animate(dt,mini(2,traffic/6),mode=="edit",road_event.intensity("rain"),flood)
 	if mode=="edit":
 		hud.advance_workshop(dt)
 		autosave+=dt
@@ -591,6 +599,7 @@ func drive_step(dt:float) -> void:
 			t.prepare()
 		begin_failure(values)
 		return
+	crash.record(self,dt,values)
 	if approved:
 		var wear_scale=3. if road_event.active and road_event.kind=="rain" and not road_event.accepted else 1.
 		t.wear(values,dt*(1.-.14*upgrades[5])*wear_scale)
@@ -619,7 +628,11 @@ func drive_step(dt:float) -> void:
 				if traffic==1: save()
 			else: check_goal()
 
-func clear_failure():
+func clear_failure(preserve_history:=false):
+	crash.clear_bursts()
+	if not preserve_history: crash=CrashReview.new()
+	camera.h_offset=0.
+	camera.v_offset=0.
 	recovery_credit=0
 	failed_pair.clear()
 	falling.clear()
@@ -627,51 +640,78 @@ func clear_failure():
 
 func begin_failure(values):
 	sound.cue("fall")
-	clear_failure()
+	clear_failure(true)
+	crash.capture(self,values)
+	hud.xp.clear_effect()
+	var approach_speed=speed()
 	if road_event.kind!="": road_event.reset()
 	mode="broken"
 	approved=false
 	failure_time=0
 	duration=0
-	failed_percent=ceili(stress*100)
+	failed_percent=ceili(crash.peak*100)
 	failed_x=0
 	if not values.is_empty():
-		var idx=values.find(stress)
+		var idx=crash.failed
 		failed_pair=[t.points[t.bars[idx][0]],t.points[t.bars[idx][1]]]
 		failed_x=beams[idx].position.x
 		beams[idx].material_override.albedo_color=Color("ff1524")
+		crash.split_beam(self)
 	for shadow in valley.shadows: shadow.hide()
 	for piece in bridge.get_children()+cars:
 		if piece in cars and absf(piece.position.x)>15: continue
 		var distance=piece.position.x-failed_x
-		var delay=.32+absf(distance)*.018
-		var dx=speed()*.44 if piece in cars else clampf(-distance*.18,-1.7,1.7)
+		var delay=.43+absf(distance)*.019
+		var dx=approach_speed*.44 if piece in cars else clampf(-distance*.18,-1.7,1.7)
 		var spin=signf(distance)*1.1+sin(falling.size()*2.4)*.68
+		if piece in crash.fragments:
+			var side:=1. if piece==crash.fragments[1] else -1.
+			delay=.24
+			dx=side*1.6
+			spin=side*2.7
 		falling.append([piece,piece.position,piece.rotation.z,delay,dx,spin])
 	save()
 
-func advance_failure(dt):
-	failure_time+=dt
-	# Ballistic debris with a short delay propagating from the first failure.
+func show_review() -> void:
+	crash.report=true
+	crash.clear_bursts()
+	camera.h_offset=0.
+	camera.v_offset=0.
+	hud.hits.clear()
+	hud.queue_redraw()
+
+func advance_failure(dt:float) -> void:
+	if crash.report: return
+	var previous:=failure_time
+	failure_time+=dt*(.5 if crash.replay else 1.)
+	if crash.replay and previous<0.:
+		crash.seek(self)
+		if failure_time<0.: return
+	crash.shake(self,failure_time)
+	if previous<.24 and failure_time>=.24 and crash.failed>=0:
+		beams[crash.failed].hide()
+		for half in crash.fragments: half.show()
+	# Deflect toward the fracture before each section loses support.
 	for entry in falling:
-		var piece=entry[0]
-		var elapsed=failure_time-entry[3]
-		if elapsed<=0 or not piece.visible: continue
-		piece.position=entry[1]+Vector3(entry[4]*elapsed,-6.7*elapsed*elapsed,0)
-		piece.rotation.z=entry[2]+entry[5]*elapsed
-		if piece.position.y<=-7.3:
+		var piece:Node3D=entry[0]
+		if not piece.visible: continue
+		var elapsed:=maxf(0.,failure_time-entry[3])
+		var distance:float=entry[1].x-failed_x
+		var sag:=.72*exp(-absf(distance)*.21)*smoothstep(0.,entry[3],failure_time)
+		piece.position=entry[1]+Vector3(entry[4]*elapsed,-sag-4.9*elapsed*elapsed,0)
+		piece.rotation.z=entry[2]+signf(distance)*sag*.15+entry[5]*elapsed
+		if piece.position.y<=crash.water_y:
 			piece.hide()
 			var bin_id=roundi(piece.position.x/3.5)
 			if not splashed.has(bin_id) and absf(piece.position.x)<13:
-				splashed[bin_id]=true
-				valley.splash(piece.position.x)
-				sound.cue("splash")
-
-	if failure_time>=3.2:
-		edit()
-		save()
+				splashed[bin_id]=piece.position.x
+				crash.impact_times[bin_id]=failure_time
+				crash.bursts.append(valley.splash(piece.position.x,crash.water_y))
+				if not crash.replay: sound.cue("splash")
+	if failure_time>=CrashReview.REPORT_AT: show_review()
 
 func edit():
+	crash.clear_bursts()
 	if hud:
 		hud.xp.clear_effect()
 		hud.welds.clear()
@@ -702,6 +742,16 @@ func action(id):
 	if id not in ["template","quick","upgrade","fix"]: sound.cue("tap")
 	if id=="pause":
 		hud.menu.open()
+		return
+	if mode=="broken":
+		match id:
+			"review": show_review()
+			"replay":
+				if crash.report: crash.start_replay(self)
+			"rebuild_bridge":
+				if crash.report:
+					edit()
+					save()
 		return
 	if lesson.active and id in ["skip_lesson","green"]:
 		var old_light=signals.light
@@ -1148,6 +1198,8 @@ func smoke():
 	advance_failure(2.5)
 	assert(not splashed.is_empty())
 	advance_failure(1.)
+	assert(crash.report)
+	action("rebuild_bridge")
 	assert(mode=="edit" and t.find_bar(t.points.find(failed_pair[0]),t.points.find(failed_pair[1]))>=0)
 	action("cancel")
 	assert(mode=="edit")

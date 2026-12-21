@@ -204,6 +204,7 @@ func _draw():
 			button_face(rect,GOLD if active else NAVY)
 			symbol(id,rect.get_center()+Vector2(0,-12),NAVY if active else GOLD)
 			label(rect.position.x,680,rect.size.x,entry[3],16,NAVY if active else Color.WHITE)
+		if g.stress>=.9: g.crash.warn(self)
 		if g.road_event.kind!="": draw_event(g.road_event)
 		if g.work.selected>=0: draw_inspector(g.work.selected)
 		if g.popup>0:
@@ -219,15 +220,8 @@ func _draw():
 		draw_workshop()
 	elif g.mode=="broken":
 		btn("pause",1196,22,60,"",false,56)
-		if g.failure_time<.75 and g.failed_pair.size()==2:
-			var depth=-1.31 if maxf(g.failed_pair[0].y,g.failed_pair[1].y)>0 else 1.31
-			for p in g.failed_pair:
-				var pos=project(Vector3(p.x,p.y,depth))
-				draw_arc(pos,21,0,TAU,32,GOLD,4,true)
-		if g.failure_time>.95:
-			panel(Rect2(347,143,586,117))
-			label(347,193,586,"Мост не выдержал",31)
-			label(347,234,586,"Нагрузка %d%%  ·  Возвращаемся к чертежу"%g.failed_percent,20,GOLD)
+		g.crash.draw(self)
+		return
 	else:
 		draw_rect(screen,Color(.01,.04,.12,.55))
 		panel(Rect2(295,105,690,510),Color("243956"),28)

@@ -17,7 +17,7 @@ func _initialize() -> void:
 	call_deferred("run_all")
 
 func run_all() -> void:
-	for name in ["awards","workshop","unlock","transport","flow_recovery","placement","mobile_layout","migration","campaign","pause_menu","main_menu","road_events","signal_control","lesson_flow"]:
+	for name in ["awards","workshop","unlock","transport","flow_recovery","placement","mobile_layout","migration","campaign","pause_menu","main_menu","road_events","signal_control","lesson_flow","crash_review"]:
 		if await call(name)!=true: check(false,"Interrupted "+name)
 		if is_instance_valid(g): g.free()
 		for suffix in ["",".tmp",".bak"]:
@@ -410,6 +410,8 @@ func flow_recovery() -> bool:
 	var points:int=g.progress.xp
 	var count:int=g.traffic
 	g._process(3.3)
+	check(g.crash.report and g.mode=="broken","review waits for player")
+	g.action("rebuild_bridge")
 	check(g.mode=="edit" and g.work.rush and g.money==0 and g.recovery_credit>=35,"emergency construction reserve")
 	g.action("flow")
 	g.work.selected=21
@@ -696,4 +698,53 @@ func lesson_flow() -> bool:
 	g.free()
 	start(true,true)
 	check(not g.lesson.active and g.progress.xp==115,"skip persists")
+	return true
+
+func crash_review() -> bool:
+	start()
+	g.action("template")
+	g.action("run")
+	for frame in 1000:
+		g._process(.02)
+		if g.mode=="broken": break
+	var report=g.crash
+	check(g.mode=="broken" and report.failed==21 and report.repaired_peak>1.,"forecast flags weak steel after repair")
+	check(report.vehicle_kinds==[0,1,0] and report.peak==g.stress,"failure snapshot")
+	check(report.frames.size()>20 and report.frames.size()<=51,"bounded replay history")
+	var positions=g.signals.snapshot()
+	var plan=g.t.snapshot()
+	var totals=[g.traffic,g.money,g.progress.xp]
+	g._process(.31)
+	check(not g.beams[21].visible and report.fragments.size()==2 and report.fragments[0].visible,"fracture splits the beam")
+	g.action("review")
+	check(report.report and g.camera.h_offset==0. and g.camera.v_offset==0.,"skip resets shake")
+	g._process(15.)
+	check(report.report and g.mode=="broken" and g.income_per_minute()==0,"no report timeout")
+	g.action("replay")
+	check(report.replay and g.failure_time< -2. and g.beams[21].visible,"rewind before break")
+	var time:float=g.failure_time
+	g.action("pause")
+	g._process(3.)
+	check(g.failure_time==time,"pause freezes replay")
+	g.hud.menu.choose("resume")
+	g._process(1.)
+	check(is_equal_approx(g.failure_time,time+.5),"half-speed replay")
+	g.ui_motion=false
+	g._process(-g.failure_time*2.+.5)
+	check(g.camera.v_offset==0. and g.camera.h_offset==0.,"reduced motion")
+	for i in 130: g._process(.05)
+	check(report.report and not g.splashed.is_empty(),"return to review after water impact")
+	check(positions==g.signals.snapshot() and plan==g.t.snapshot() and totals==[g.traffic,g.money,g.progress.xp],"replay isolated from simulation")
+	g.action("replay")
+	g.action("review")
+	g.action("rebuild_bridge")
+	check(g.mode=="edit" and g.failed_pair.size()==2 and g.t.snapshot()==plan,"repair after repeated playback")
+	# A worn deck segment that survives the cycle at full strength.
+	g.t.health[3]=.35
+	var loads=g.t.loads(g.weights(),1.)
+	loads.fill(0.)
+	loads[3]=1.15
+	var worn=Game.CrashReview.new()
+	worn.capture(g,loads)
+	check(worn.repaired_peak<=1. and worn.advice.begins_with("Отремонтируйте"),"repair when wear alone is decisive")
 	return true

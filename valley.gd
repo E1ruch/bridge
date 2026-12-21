@@ -337,14 +337,14 @@ func car(type,slot=0,tag:=""):
 		flush(vehicle)
 	return vehicle
 
-func splash(x):
+func splash(x,water_y:float=-7.3):
 	var burst=CPUParticles3D.new()
 	burst.emitting=false
 	burst.one_shot=true
 	burst.amount=10 if rain.amount<200 else 26
 	burst.lifetime=.82
 	burst.explosiveness=.94
-	burst.position=Vector3(x,-7.2,1.3)
+	burst.position=Vector3(x,water_y+.1,1.3)
 	burst.direction=Vector3.UP
 	burst.spread=50
 	burst.initial_velocity_min=3.0
@@ -357,3 +357,4 @@ func splash(x):
 	burst.finished.connect(burst.queue_free)
 	add_child(burst)
 	burst.emitting=true
+	return burst
