@@ -198,10 +198,10 @@ G=~/Downloads/Godot.app/Contents/MacOS/Godot
 
 ```sh
 mkdir -p build
-~/Downloads/Godot.app/Contents/MacOS/Godot --headless --export-debug Android build/BridgeTycoon.apk
+~/Downloads/Godot.app/Contents/MacOS/Godot --headless --export-debug "Android Pilot" build/BridgeTycoon-pilot.apk
 ```
 
-Идентификатор com.bridgetycoon.game временный. В пресете arm64 и x86_64. Для публикации нужны утверждённые идентификатор и иконка, ключ релизной подписи вне репозитория и проверенная релизная сборка. Рекламных и платёжных SDK нет.
+Пресет Android Pilot использует отладочную подпись и отдельный пакет com.bridgetycoon.game.pilot. Прогресс хранится отдельно от будущей версии из магазина. Для публикации используйте пресет Android, подтвердите постоянный идентификатор вместо предварительного com.bridgetycoon.game и подпишите релиз постоянным ключом вне репозитория. Тексты и параметры публикации находятся в [карточке RuStore](docs/rustore.md).
 
 ## План развития
 
