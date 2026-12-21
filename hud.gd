@@ -176,6 +176,10 @@ func _draw():
 		label(670-width*.5,58,width-32,place,22)
 	if g.mode=="run":
 		btn("pause",1196,22,60,"",false,56)
+		if g.lesson.active:
+			draw_controls(g.flow_info())
+			g.lesson.draw(self)
+			return
 		panel(Rect2(956,22,225,56),NAVY,25)
 		xp.vehicle_icon(self,Vector2(1005,46),g.target(),false)
 		label(1047,57,127,"%d / %d"%[mini(g.traffic,g.GOALS[g.level]),g.GOALS[g.level]] if not g.completed else "Готово",20,GREEN if g.completed else GOLD)
@@ -282,6 +286,7 @@ func draw_controls(flow:Array) -> void:
 		draw_circle(lamp,11,LIGHT_COLORS[i] if lit==i else Color("405362"),true,-1,true)
 		if lit==i: draw_circle(lamp+Vector2(-3,-3),3,Color.WHITE,true,-1,true)
 
+	if g.lesson.active and g.traffic==0: return
 	panel(Rect2(493,618,270,76))
 	for i in 3:
 		var rect=Rect2(500+86*i,625,84,62)
@@ -297,6 +302,7 @@ func draw_controls(flow:Array) -> void:
 				draw_line(at-Vector2(4,0),at+Vector2(4,0),color,3,true)
 			2: draw_rect(Rect2(at-Vector2(8,8),Vector2(16,16)),color)
 		label(rect.position.x,678,84,["Пуск","Реже","Стоп"][i],18,color)
+	if g.lesson.active: return
 	btn("one",775,618,177,"Пропускаю…" if ctrl.release_one else "Пропустить 1",ctrl.release_one,76,18)
 	btn("heavy",964,618,187,"Тяжёлые по 1",ctrl.isolate,76,18)
 
@@ -444,7 +450,7 @@ func draw_workshop():
 	for i in t.points.size():
 		var p=joint(t.points[i])
 		var edge=i==0 or i==t.N
-		if edge and not t.complete() and g.show_hints:
+		if edge and not t.complete() and g.show_hints and not g.lesson.active:
 			var wave:=.5+.5*sin(guide_time*3.) if g.ui_motion else 0.
 			draw_circle(p,23+wave*4,Color(GOLD,.20),true,-1,true)
 			draw_arc(p,20+wave*4,0,TAU,32,Color(GOLD,.91-.48*wave),2.5,true)
@@ -452,6 +458,10 @@ func draw_workshop():
 		draw_circle(p,16 if edge else 12,NAVY,true,-1,true)
 		draw_circle(p,11 if edge else 7,GOLD if edge or anchor==t.points[i] else Color.WHITE,true,-1,true)
 	draw_welds()
+	if g.lesson.active:
+		btn("pause",1196,22,60,"",false,56)
+		g.lesson.draw(self)
+		return
 	if w.tool==4: hint="Ремонт  ·  Коснитесь изношенной секции"
 	var status:=""
 	if g.road_event.kind!="": status=g.road_event.TITLES[g.road_event.kind]+"  ·  Пауза"

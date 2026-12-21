@@ -4,6 +4,8 @@ const Truss=preload("res://truss.gd")
 const SAVE="user://bridge_v1.json"
 const Progress=preload("res://progression.gd")
 var progress=Progress.new()
+const Tutorial=preload("res://tutorial.gd")
+var lesson=Tutorial.new()
 const RoadEvents=preload("res://road_events.gd")
 var road_event=RoadEvents.new()
 var admitted:=0
@@ -303,12 +305,13 @@ func save() -> bool:
 	if save_blocked: return false
 	remember()
 	var data={
+		"lesson":lesson.active,"pending_xp":lesson.pending,
 		"version":3,"has_session":has_session,"progress":progress.snapshot(),"first_build":first_build,
 		"draft":t.snapshot() if mode=="edit" else {},"low_quality":low_quality,
 		"show_hints":show_hints,"ui_motion":ui_motion,
 		"money":money,"level":level,"unlocked":unlocked,"upgrades":upgrades,
 		"records":records,"time":int(Time.get_unix_time_from_system()),
-		"running":approved and mode!="broken"
+		"running":approved and mode!="broken" and not lesson.active
 	}
 	if mode=="edit": data.draft.rush=work.rush
 	return write_slot(data)
@@ -317,13 +320,15 @@ func new_game() -> bool:
 	# Commit the fresh slot before discarding the live game or its draft.
 	var fresh=Progress.new()
 	var empty_upgrades=[0,0,0,0,0,0,0]
-	var data={"version":3,"progress":fresh.snapshot(),"first_build":true,
+	var data={"version":3,"lesson":true,"progress":fresh.snapshot(),"first_build":true,
 		"records":{},"level":0,"unlocked":0,"money":1500,"upgrades":empty_upgrades,
 		"time":int(Time.get_unix_time_from_system()),"running":false,
 		"low_quality":low_quality,"show_hints":show_hints,"ui_motion":ui_motion}
 	if save_blocked or (not testing and not write_slot(data)): return false
 	has_session=true
 	progress=fresh
+	lesson=Tutorial.new()
+	lesson.active=true
 	upgrades=empty_upgrades
 	money=data.money
 	unlocked=0
@@ -380,6 +385,8 @@ func restore():
 			legacy.restore(data.records[region])
 			progress.seed_bridge(int(region),legacy)
 	first_build=data.get("first_build",false)
+	lesson.active=has_session and data.get("lesson",false)
+	if lesson.active: lesson.pending=int(data.get("pending_xp",0))
 	draft=data.get("draft",{})
 	show_hints=data.get("show_hints",true)
 	ui_motion=data.get("ui_motion",true)
@@ -535,7 +542,7 @@ func _process(dt):
 	hud.queue_redraw()
 	if mode in ["shop","map"]: return
 	hud.xp.advance(dt)
-	if mode=="run": road_event.tick(self,dt)
+	if mode=="run" and not lesson.active: road_event.tick(self,dt)
 	valley.animate(dt,mini(2,traffic/6),mode=="edit",road_event.intensity("rain"),road_event.intensity("flood"))
 	if mode=="edit":
 		hud.advance_workshop(dt)
@@ -550,6 +557,7 @@ func _process(dt):
 	# Limit travel per step so a slow frame cannot skip a short overload.
 	var steps:=maxi(1,ceili(dt*speed()/.12))
 	for step in steps:
+		if lesson.active and lesson.step(self)==Tutorial.Step.STOP: break
 		drive_step(dt/steps)
 		if mode!="run": return
 	autosave+=dt
@@ -583,6 +591,7 @@ func drive_step(dt:float) -> void:
 		t.wear(values,dt*(1.-.14*upgrades[5])*wear_scale)
 	var distance:float=speed()*dt
 	signals.advance(distance,dt,rush,fleet)
+	if lesson.active: signals.reputation=100.
 	road_phase=signals.x[1]
 	for i in cars.size():
 		cars[i].position.x=signals.x[i]
@@ -599,7 +608,9 @@ func drive_step(dt:float) -> void:
 			traffic+=1
 			popup=1.25
 			road_event.crossed(self,i)
-			check_goal()
+			if lesson.active:
+				if traffic==1: save()
+			else: check_goal()
 
 func clear_failure():
 	recovery_credit=0
@@ -682,6 +693,25 @@ func action(id):
 	if id=="pause":
 		hud.menu.open()
 		return
+	if lesson.active and id in ["skip_lesson","green"]:
+		var old_light=signals.light
+		var held:int=lesson.pending
+		lesson.active=false
+		progress.xp+=held
+		lesson.pending=0
+		signals.set_light(TrafficControl.Light.GREEN)
+		if not save():
+			signals.set_light(old_light)
+			lesson.active=true
+			lesson.pending=held
+			progress.xp-=held
+			say("Не удалось сохранить игру")
+			return
+		work.reset_pointer()
+		hud.xp.clear_effect()
+		if mode=="run": update_flow()
+		say("Обучение пройдено! Следите за нагрузкой и очередью." if id=="green" else "Обучение пропущено",4.)
+		return
 	var idx=work.selected
 	if mode=="edit": hud.welds.clear()
 	work.reset_pointer()
@@ -723,8 +753,14 @@ func action(id):
 			t.health[idx]=1.
 			money-=price
 			var events=progress.commit(level,t,work.baseline)
+			var held:int=lesson.pending
+			if held>0:
+				progress.xp+=held
+				events.append({"index":idx,"amount":held})
+				lesson.pending=0
 			rebuild()
 			if not save():
+				lesson.pending=held
 				money+=price
 				progress.restore(previous)
 				t.restore(before)
@@ -749,6 +785,7 @@ func action(id):
 			var old_flags=[first_build,missing,approved,rush]
 			var old_design=saved_design
 			var events=progress.commit(level,t,work.baseline)
+			if lesson.active: lesson.defer_xp(self,events)
 			rush=work.rush
 			first_build=false
 			missing=false
@@ -759,6 +796,7 @@ func action(id):
 			var old_traffic=signals.snapshot()
 			if not preserve_traffic(): signals.reset(-15.,rush)
 			if not save():
+				lesson.pending=0
 				signals.restore(old_traffic)
 				progress.restore(previous)
 				money+=price
@@ -793,6 +831,7 @@ func action(id):
 				for i in t.bars.size(): work.set_material(t,i,t.bars[i][2])
 				hud.placed(t.points)
 			rebuild()
+			if lesson.active: save()
 		"flow":
 			if road_event.in_transit():
 				say("Дождитесь проезда спецтранспорта")
@@ -869,6 +908,10 @@ func _unhandled_input(e):
 				action(id)
 				hud.hits.clear()
 				return
+	if lesson.active:
+		lesson.pointer(self,e.position,e.pressed)
+		return
+	if e.pressed:
 		if mode=="run":
 			var index=work.hit(self,e.position)
 			work.selected=-1

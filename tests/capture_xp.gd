@@ -24,6 +24,7 @@ func capture() -> void:
 	game.set_process(false)
 	game.set_process_unhandled_input(false)
 	game.hud.menu.choose("restart")
+	game.action("skip_lesson")
 	game.action("template")
 	game.t.bars[21][2]=0
 	game.first_build=false

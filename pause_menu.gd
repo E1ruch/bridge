@@ -167,9 +167,11 @@ func choose(id:String) -> void:
 			else:
 				# The initial empty construction site is already loaded.
 				game.has_session=true
+				game.lesson.active=true
 				if game.save(): resume_game()
 				else:
 					game.has_session=false
+					game.lesson.active=false
 					report(false,"")
 		"settings","exit": display(id)
 		"save": report(game.save(),"Игра сохранена")

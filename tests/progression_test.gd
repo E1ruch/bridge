@@ -17,7 +17,7 @@ func _initialize() -> void:
 	call_deferred("run_all")
 
 func run_all() -> void:
-	for name in ["awards","workshop","unlock","transport","flow_recovery","placement","mobile_layout","migration","campaign","pause_menu","main_menu","road_events","signal_control"]:
+	for name in ["awards","workshop","unlock","transport","flow_recovery","placement","mobile_layout","migration","campaign","pause_menu","main_menu","road_events","signal_control","lesson_flow"]:
 		if await call(name)!=true: check(false,"Interrupted "+name)
 		if is_instance_valid(g): g.free()
 		for suffix in ["",".tmp",".bak"]:
@@ -25,12 +25,13 @@ func run_all() -> void:
 	print("Progression: %d passed, %d failed"%[passed,failed])
 	quit(1 if failed>0 else 0)
 
-func start(enter_game:=true) -> void:
+func start(enter_game:=true,with_lesson:=false) -> void:
 	g=Game.new()
 	g.save_path=slot
 	root.add_child(g)
 	g.set_process(false)
 	if enter_game: g.hud.menu.choose("resume" if g.has_session else "restart")
+	if enter_game and g.lesson.active and not with_lesson: g.action("skip_lesson")
 
 func prepare_wood() -> void:
 	start()
@@ -194,6 +195,7 @@ func mobile_layout() -> bool:
 	var menu=hud.menu
 	check(root.gui_get_focus_owner()==menu.buttons.restart,"title focus")
 	menu.choose("restart")
+	g.action("skip_lesson")
 	for resolution in [Vector2i(1280,720),Vector2i(1600,720),Vector2i(1024,768)]:
 		root.size=resolution
 		await process_frame
@@ -349,6 +351,7 @@ func main_menu() -> bool:
 	menu=g.hud.menu
 	check(not g.has_session and not g.show_hints,"preferences alone do not start a game")
 	menu.choose("restart")
+	g.action("skip_lesson")
 	check(not menu.visible and g.has_session and g.mode=="edit","first game")
 	check(g.title_scene==null and g.bridge.visible and not g.cars[0].visible,"restore empty workshop")
 	g.action("template")
@@ -623,4 +626,73 @@ func signal_control() -> bool:
 		g._process(.05)
 		if not g.road_event.in_transit(): break
 	check(g.road_event.kind=="" and g.mode=="run","queued convoy completes")
+	return true
+
+func lesson_input(point:Vector2,pressed:bool) -> void:
+	var event:=InputEventMouseButton.new()
+	event.button_index=MOUSE_BUTTON_LEFT
+	event.position=point
+	event.pressed=pressed
+	g._unhandled_input(event)
+
+func lesson_tap(point:Vector2) -> void:
+	lesson_input(point,true)
+	lesson_input(point,false)
+
+func lesson_flow() -> bool:
+	start(true,true)
+	var steps=Game.Tutorial.Step
+	check(g.lesson.active and g.lesson.step(g)==steps.ROAD,"new player lesson")
+	lesson_tap(g.work.project(g.camera,g.t.points[4]))
+	check(g.work.anchor==g.work.NONE and g.work.total==0,"ignore unrelated taps")
+	for i in 3:
+		var pair:Array=g.lesson.LINKS[i]
+		var a:Vector2=g.work.project(g.camera,pair[0])
+		var b:Vector2=g.work.project(g.camera,pair[1])
+		if i==1:
+			lesson_input(a,true)
+			lesson_input(b,false)
+		else:
+			lesson_tap(a)
+			lesson_tap(b)
+		check(g.lesson.step(g)==i+1,"guided construction "+str(i))
+		g.free()
+		start(true,true)
+		check(g.lesson.step(g)==i+1,"continue guided draft "+str(i))
+	g.action("template")
+	check(g.lesson.step(g)==steps.OPEN and g.work.forecast[g.lesson.STEEL_BEAM]>1.,"lesson highlights overloaded beam")
+	g.action("run")
+	check(g.progress.xp==90 and g.flow_tier==0 and g.lesson.pending==25,"light fleet first")
+	for i in 1000: g._process(.05)
+	check(g.traffic==1 and g.money==119 and g.road_event.kind=="","first fare waits for input")
+	g.action("red")
+	for i in 800: g._process(.05)
+	check(g.signals.reputation==100 and not g.signals.queue.is_empty(),"safe lesson queue")
+	g.free()
+	start(true,true)
+	check(g.lesson.step(g)==steps.SELECT and g.lesson.pending==25,"resume before upgrade")
+	var beam:Array=g.lesson.beam_points(g)
+	lesson_tap(g.hud.get_global_transform()*((beam[0]+beam[1])*.5))
+	check(g.lesson.step(g)==steps.UPGRADE,"tap highlighted beam")
+	var cash:int=g.money
+	g.action("quick")
+	check(g.progress.xp==125 and g.money==cash-35 and g.lesson.step(g)==steps.GO,"upgrade and release XP once")
+	g.free()
+	start(true,true)
+	g.action("green")
+	check(not g.lesson.active and g.signals.light==0 and g.progress.xp==125,"graduate")
+	g.free()
+	start(true,true)
+	check(not g.lesson.active and g.flow_tier==1,"graduation persists")
+	for i in 500: g._process(.05)
+	check(g.mode=="run" and g.traffic>4,"safe traffic after lesson")
+	g.new_game()
+	check(g.lesson.active,"restart lesson")
+	g.action("template")
+	g.action("run")
+	g.action("skip_lesson")
+	check(not g.lesson.active and g.progress.xp==115 and g.lesson.pending==0,"skip restores XP")
+	g.free()
+	start(true,true)
+	check(not g.lesson.active and g.progress.xp==115,"skip persists")
 	return true
