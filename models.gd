@@ -156,7 +156,9 @@ static func vehicle(world,type,slot=0,fleet=null):
 	world.flush(car)
 	var shadow=MeshInstance3D.new()
 	shadow.mesh=PlaneMesh.new()
-	shadow.mesh.size=Vector2(length*1.14,2.1)
+	# Use the second half of the same quad for the headlight pool after dark.
+	shadow.mesh.size=Vector2(length*2.28,2.1)
+	shadow.position.x=length*.57
 	shadow.material_override=world.contact
 	shadow.position.y=.019
 	shadow.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

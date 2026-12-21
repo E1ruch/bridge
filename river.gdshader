@@ -1,7 +1,8 @@
 shader_type spatial;
 render_mode unshaded, fog_disabled;
 
-uniform float sun_u;
+uniform vec2 reflection;
+uniform bool detailed;
 uniform float glow;
 uniform float clock;
 uniform float daylight;
@@ -34,9 +35,26 @@ void fragment() {
 	// A soft projected band under the span, independent of shadow-map resolution.
 	float shade = 1.0-smoothstep(0.8,3.3,abs(p.y+4.0+0.5*(a-0.5)));
 	water *= 1.0-0.16*shade-0.09*bank;
-	float path = 1.0-smoothstep(0.02,0.19,abs(SCREEN_UV.x-sun_u+(waves-0.5)*0.24));
+	float ripple = (waves-0.5)*7.5;
+	float path = 1.0-smoothstep(0.6,6.4,abs(p.x-reflection.x+ripple));
 	water = mix(vec3(0.058,0.155,0.25)+0.4*water,water,daylight);
 	water = mix(water,vec3(0.81,0.56,0.43),glow*(0.13+path*(0.19+light*0.5)));
+	if (detailed) {
+		// Broken bands of light stretch across the ripples at a grazing angle.
+		float fine = texture(flow_map,p*vec2(0.093,0.46)+vec2(-0.027,0.043)*clock).r;
+		float sparkle = smoothstep(0.60,0.79,fine+0.38*(b-0.5));
+		float moon = 1.0-smoothstep(0.15,3.4,abs(p.x-reflection.y+ripple));
+		float night = 1.0-daylight;
+		vec3 gold = mix(vec3(0.88,0.99,0.94),vec3(1.0,0.72,0.33),glow);
+		water += (1.0-storm)*(
+			gold*daylight*(0.035*path+sparkle*(0.09+0.37*path)) +
+			vec3(0.58,0.79,1.0)*night*moon*(0.095+sparkle*0.47));
+		// Reflectors on the far rail are spaced one road section apart.
+		float pin = abs(fract((p.x+(fine-0.5)*2.1)/3.75)-0.5);
+		float streak = (1.0-smoothstep(0.01,0.12,pin))*smoothstep(-14.0,-2.0,p.y)
+			*(1.0-smoothstep(2.0,11.0,p.y))*(1.0-bank);
+		water += vec3(1.0,0.62,0.25)*night*streak*(0.045+sparkle*0.48);
+	}
 	water = mix(water,vec3(0.21,0.32,0.40),storm*0.37);
 	vec2 axes = vec2(7.8,5.25);
 	vec2 tangent = normalize(vec2(axes.x*cos(turn),-axes.y*sin(turn)));

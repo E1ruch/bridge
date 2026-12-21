@@ -19,8 +19,9 @@ float star_field(vec2 p) {
 }
 
 void fragment() {
-	vec2 p = UV * vec2(1.77778,1.0);
-	float low = smoothstep(-0.05,0.38,UV.y);
+	vec2 sky_uv = (UV - 0.5) * 2.0 + 0.5;
+	vec2 p = sky_uv * vec2(1.77778,1.0);
+	float low = smoothstep(-0.05,0.38,sky_uv.y);
 	vec3 zenith = mix(vec3(0.035,0.069,0.19),vec3(0.37,0.62,0.77),daylight);
 	vec3 horizon = mix(vec3(0.22,0.34,0.54),vec3(0.96,0.89,0.76),daylight);
 	zenith = mix(zenith,vec3(0.41,0.37,0.67),dusk);

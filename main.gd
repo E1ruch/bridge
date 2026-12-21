@@ -538,6 +538,7 @@ func _process(dt):
 	if mode=="run": road_event.tick(self,dt)
 	valley.animate(dt,mini(2,traffic/6),mode=="edit",road_event.intensity("rain"),road_event.intensity("flood"))
 	if mode=="edit":
+		hud.advance_workshop(dt)
 		autosave+=dt
 		if autosave>=5:
 			save()
@@ -651,7 +652,9 @@ func advance_failure(dt):
 		save()
 
 func edit():
-	if hud: hud.xp.clear_effect()
+	if hud:
+		hud.xp.clear_effect()
+		hud.welds.clear()
 	mode="edit"
 	work.rush=rush
 	saved_design=t.snapshot()
@@ -680,6 +683,7 @@ func action(id):
 		hud.menu.open()
 		return
 	var idx=work.selected
+	if mode=="edit": hud.welds.clear()
 	work.reset_pointer()
 	duration=0
 	match id:
@@ -787,6 +791,7 @@ func action(id):
 			else:
 				t=base_design()
 				for i in t.bars.size(): work.set_material(t,i,t.bars[i][2])
+				hud.placed(t.points)
 			rebuild()
 		"flow":
 			if road_event.in_transit():
@@ -813,6 +818,8 @@ func action(id):
 				t.restore(work.history.pop_back())
 				rebuild()
 				say("Не хватает %d монет"%shortage)
+			elif id!="remove":
+				hud.placed([t.points[t.bars[idx][0]],t.points[t.bars[idx][1]]])
 			if id!="remove": work.selected=idx
 		"map": mode=id
 		"shop":
@@ -858,7 +865,7 @@ func _unhandled_input(e):
 	if not e is InputEventMouseButton or e.button_index!=MOUSE_BUTTON_LEFT: return
 	if e.pressed:
 		for id in hud.hits:
-			if hud.hits[id].has_point(e.position):
+			if hud.hits[id].has_point(hud.local_point(e.position)):
 				action(id)
 				hud.hits.clear()
 				return

@@ -207,6 +207,17 @@ func build(level):
 		put("box",Vector3(14.64*side,-4.74,0),Vector3(3.17,1.76,4.35),"927966")
 		put("box",Vector3(14.5*side,-2.36,0),Vector3(1.01,2.09,2.2),"957d6c",Vector3(0,0,-.45*side))
 		put("box",Vector3(20*side,.22,0),Vector3(10,.25,3),"505966")
+		# Foreground pines hide the ends of the traffic loop on wide phones.
+		for j in 9:
+			var x=18.2+j*1.35
+			var foot=Vector3(side*x,-.5,3.8+.6*cos(j))
+			put("rock",foot-Vector3.UP*4.,Vector3(3.2,8.2,4.2),pal[1])
+			put("rock",foot,Vector3(3.1,.36,4.),pal[0])
+			tree(foot,2.77+.58*sin(j*4.+side),pal[2])
+			var ledge=foot+Vector3(.32*side,-1.7-j*.23,2.5)
+			put("rock",ledge-Vector3.UP*3.1,Vector3(3.1,6.2,3.9),Color(pal[1]).darkened(.14),Vector3(.08,j,.14))
+			put("rock",ledge,Vector3(2.85,.29,3.65),pal[0])
+			tree(ledge,1.14+.32*cos(j*2.7),Color(pal[2]).darkened(.17))
 	# Booth and striped gate
 	put("box",Vector3(15.9,1.1,-1.3),Vector3(1.15,1.6,1),"fff1ce")
 	put("window",Vector3(15.9,1.36,-.77),Vector3(.85,.65,.1),"214661")
@@ -215,10 +226,10 @@ func build(level):
 	flush(self)
 	water=MeshInstance3D.new()
 	var plane=PlaneMesh.new()
-	plane.size=Vector2(45,67)
+	plane.size=Vector2(64,84)
 	plane.subdivide_depth=32
 	water.mesh=plane
-	water.position=Vector3(0,-7.3,1)
+	water.position=Vector3(0,-7.3,9.5)
 	var mat=ShaderMaterial.new()
 	mat.shader=preload("res://river.gdshader")
 	mat.set_shader_parameter("flow_map",air.CLOUDS)
@@ -262,6 +273,7 @@ func quality(low):
 	sun.shadow_enabled=not low
 	rain.amount=175 if low else 650
 	air.quality(low)
+	water.material_override.set_shader_parameter("detailed",not low)
 
 func drive(distance):
 	for wheel in wheels:
@@ -289,8 +301,8 @@ func render_time(clock:float,stage:int,editing:bool,solar_time:float,rain_level:
 	var cycle=fmod(clock,85)
 	var storm=smoothstep(66.,71.,cycle)*(1.-smoothstep(80.,85.,cycle))
 	storm=maxf(storm,maxf(rain_level,flood*.8))
-	var sun_u=air.update_sky(solar_time,daylight,twilight,storm,editing)
-	water.material_override.set_shader_parameter("sun_u",sun_u)
+	var reflection=air.update_sky(solar_time,daylight,twilight,storm,editing)
+	water.material_override.set_shader_parameter("reflection",reflection)
 	water.material_override.set_shader_parameter("glow",twilight*(1.-storm))
 	rain.emitting=storm>.12
 	water.material_override.set_shader_parameter("daylight",daylight)
@@ -303,6 +315,7 @@ func render_time(clock:float,stage:int,editing:bool,solar_time:float,rain_level:
 	sky.background_color=Color("14274b").lerp(Color("84cfff"),daylight).lerp(Color("ffb079"),twilight*.76).lerp(Color("536882"),storm*.44)
 	windows.emission_energy_multiplier=1.35*(1.-smoothstep(.15,.7,daylight))
 	lamps.emission_energy_multiplier=.08+windows.emission_energy_multiplier
+	contact.set_shader_parameter("headlights",1.-smoothstep(.15,.72,daylight))
 	for i in town.size(): town[i].visible=i<=stage
 
 func car(type,slot=0,tag:=""):

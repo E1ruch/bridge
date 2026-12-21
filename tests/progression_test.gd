@@ -17,7 +17,7 @@ func _initialize() -> void:
 	call_deferred("run_all")
 
 func run_all() -> void:
-	for name in ["awards","workshop","unlock","transport","flow_recovery","placement","migration","campaign","pause_menu","main_menu","road_events","signal_control"]:
+	for name in ["awards","workshop","unlock","transport","flow_recovery","placement","mobile_layout","migration","campaign","pause_menu","main_menu","road_events","signal_control"]:
 		if await call(name)!=true: check(false,"Interrupted "+name)
 		if is_instance_valid(g): g.free()
 		for suffix in ["",".tmp",".bak"]:
@@ -186,6 +186,45 @@ func placement() -> bool:
 		g.hud.xp.advance(.18)
 		g.hud.queue_redraw()
 		await process_frame
+	return true
+
+func mobile_layout() -> bool:
+	start(false)
+	var hud=g.hud
+	var menu=hud.menu
+	check(root.gui_get_focus_owner()==menu.buttons.restart,"title focus")
+	menu.choose("restart")
+	for resolution in [Vector2i(1280,720),Vector2i(1600,720),Vector2i(1024,768)]:
+		root.size=resolution
+		await process_frame
+		var view:=root.get_visible_rect().size
+		var inset:=Vector2(45,28)
+		hud.fit_screen(view,inset)
+		var frame:=Rect2(inset,view-2.*inset)
+		check(frame.grow(.01).encloses(hud.get_global_rect()),"safe controls "+str(resolution))
+		for point in [g.t.points[0],g.t.points[8]]:
+			var pos:Vector2=g.work.project(g.camera,point)
+			check(g.work.grid_point(g.camera,pos)==point,"snap to support")
+			var local:Vector2=hud.local_point(pos)
+			check(absf(local.x-(640.+point.x*720./19.125))<.2,"camera alignment "+str(resolution))
+		check(hud.shop.background.get_rect().encloses(hud.screen),"modal covers viewport")
+	hud.layout()
+	g.action("template")
+	check(hud.welds.size()==g.t.points.size(),"template highlights")
+	g._process(.7)
+	check(hud.welds.is_empty(),"highlights expire")
+	g.action("pause")
+	menu.choose("settings")
+	menu.choose("motion")
+	menu.back()
+	menu.back()
+	g.action("template")
+	check(hud.welds.is_empty(),"motion disabled")
+	g.action("run")
+	g.action("shop")
+	check(root.gui_get_focus_owner()==hud.shop.buttons[-1],"shop focus")
+	g.action("close")
+	root.size=Vector2i(1280,720)
 	return true
 
 func migration() -> bool:

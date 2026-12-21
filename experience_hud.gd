@@ -33,7 +33,7 @@ func play(g,events:Array,old_xp:int) -> void:
 		var depth:float=g.beams[i].position.z
 		var p:Vector2=g.t.points[b[0]]
 		var q:Vector2=g.t.points[b[1]]
-		segments.append([g.camera.unproject_position(Vector3(p.x,p.y,depth)),g.camera.unproject_position(Vector3(q.x,q.y,depth))])
+		segments.append([g.hud.project(Vector3(p.x,p.y,depth)),g.hud.project(Vector3(q.x,q.y,depth))])
 	var combine:=events.size()>3
 	for event in events:
 		var pair:Array=segments[event.index]

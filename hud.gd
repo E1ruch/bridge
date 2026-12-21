@@ -1,9 +1,15 @@
 extends Control
 var game
 var hits={}
-const NAVY=Color("1c3041")
-const GOLD=Color("f4bf62")
-const GREEN=Color("97dcbb")
+# Keep the blueprint, its controls and the 3D span in the same design space.
+const DESIGN:=Vector2(1280,720)
+var screen:=Rect2(Vector2.ZERO,DESIGN)
+var welds:Array[Vector2]=[]
+var weld_time:=0.
+var guide_time:=0.
+const NAVY=Color("182d46")
+const GOLD=Color("ffca60")
+const GREEN=Color("82e4b7")
 const LIGHT=Color("c8d9dd")
 var font=FontVariation.new()
 var styles={}
@@ -15,11 +21,47 @@ func _ready():
 	font.base_font=ThemeDB.fallback_font
 	font.variation_embolden=.33
 	mouse_filter=MOUSE_FILTER_IGNORE
-	size=Vector2(1280,720)
+	size=DESIGN
 	shop.game=game
 	add_child(shop)
 	menu.game=game
 	add_child(menu)
+	get_viewport().size_changed.connect(layout)
+	layout()
+
+func layout() -> void:
+	var view:=get_viewport_rect().size
+	if view.x<=0. or view.y<=0.: return
+	var inset:=Vector2.ZERO
+	if OS.has_feature("mobile"):
+		var window:=Rect2(DisplayServer.window_get_position(),DisplayServer.window_get_size())
+		var safe:=window.intersection(Rect2(DisplayServer.get_display_safe_area()))
+		if safe.has_area():
+			# Mirror the larger inset to keep both abutments centred on the camera.
+			inset=(safe.position-window.position).max(window.end-safe.end)*view/window.size
+	fit_screen(view,inset)
+
+func fit_screen(view:Vector2,inset:Vector2) -> void:
+	var usable:=view-2.*inset
+	var fit:=minf(usable.x/DESIGN.x,usable.y/DESIGN.y)
+	if fit<=0.: return
+	scale=Vector2.ONE*fit
+	position=(view-DESIGN*fit)*.5
+	screen=Rect2(-position/fit,view/fit)
+	game.camera.size=19.125*screen.size.y/DESIGN.y
+	shop.background.position=screen.position-Vector2(0,16)
+	shop.background.size=screen.size+Vector2(0,32)
+	menu.queue_redraw()
+	queue_redraw()
+
+func local_point(point:Vector2) -> Vector2:
+	return (point-position)/scale
+
+func project(point:Vector3) -> Vector2:
+	return local_point(game.camera.unproject_position(point))
+
+func joint(point:Vector2) -> Vector2:
+	return project(Vector3(point.x,point.y,1.31))
 
 func panel(rect,c=NAVY,r=18):
 	var key=[c,r]
@@ -28,10 +70,11 @@ func panel(rect,c=NAVY,r=18):
 		s.bg_color=c
 		s.set_corner_radius_all(r)
 		s.set_border_width_all(1)
-		s.border_color=Color(1,1,1,.16)
+		s.border_color=Color("47617b") if c==NAVY else Color(1,1,1,.32)
+		s.corner_detail=10
 		s.shadow_size=5
 		s.shadow_offset=Vector2(0,3)
-		s.shadow_color=Color(.04,.09,.16,.22)
+		s.shadow_color=Color(.025,.055,.12,.32)
 		styles[key]=s
 	draw_style_box(styles[key],rect)
 
@@ -47,13 +90,16 @@ func bar_style(c):
 	return styles[c]
 
 func coin(p):
-	draw_circle(p+Vector2.DOWN*2,16,Color("99582a"),true,-1,true)
-	draw_circle(p,16,Color("ffdc86"),true,-1,true)
-	draw_circle(p,13,Color("e99c40"),true,-1,true)
-	var star=PackedVector2Array()
-	for i in 10:
-		star.append(p+Vector2.UP.rotated(i*PI/5)*(10 if i%2==0 else 5))
-	draw_colored_polygon(star,Color("fff1ba"))
+	var region:Rect2=shop.COIN
+	var atlas_scale:Vector2=shop.ART.get_size()/Vector2(1536,1024)
+	draw_texture_rect_region(shop.ART,Rect2(p-Vector2(19,19),Vector2(38,38)),Rect2(region.position*atlas_scale,region.size*atlas_scale))
+
+func button_face(rect:Rect2,face:Color,radius:=18) -> void:
+	panel(rect,Color("ab651f") if face==GOLD else Color("0d2036"),radius)
+	var top:=rect
+	top.size.y-=4
+	panel(top,face,radius)
+	draw_line(top.position+Vector2(radius,2),Vector2(top.end.x-radius,top.position.y+2),Color(1,1,1,.27 if face==GOLD else .09),1.5,true)
 
 func symbol(id,p,c):
 	match id:
@@ -96,7 +142,9 @@ func btn(id,x,y,w,msg,active=false,h=62,sz=21):
 	var rect=Rect2(x,y,w,h)
 	hits[id]=rect
 	var c=NAVY if active else Color("f5f6ef")
-	panel(rect,GOLD if active else NAVY,18)
+	button_face(rect,GOLD if active else NAVY)
+	rect.position.y-=2
+	y-=2
 	if msg=="":
 		symbol(id,rect.get_center(),c)
 		return
@@ -107,13 +155,15 @@ func _draw():
 	var g=game
 	if menu.visible or g.mode=="shop": return
 	if g.mode=="edit":
-		draw_rect(Rect2(0,0,1280,720),Color(.02,.08,.19,.32))
+		draw_rect(screen,Color(.02,.08,.19,.32))
 	panel(Rect2(24,22,318,56),NAVY,25)
 	coin(Vector2(55,49))
-	label(75,58,115,str(g.money),23)
+	var balance:String=shop.amount(g.money)
+	label(75,58,115,balance,19 if balance.length()>7 else 23)
 	draw_line(Vector2(196,36),Vector2(196,64),Color("4a6070"),2)
 	if g.mode=="edit":
-		label(201,57,131,"−%d"%g.build_cost(),20,GOLD)
+		var cost:int=g.build_cost()
+		label(201,57,131,"−%d"%cost if cost else "Смета  0",20,GOLD if cost<=g.money else Color("ff9982"))
 	else: label(201,57,131,"+%d / мин"%g.income_per_minute(),18,GREEN)
 	if g.mode in ["run","broken"]:
 		xp.draw_header(self)
@@ -132,24 +182,35 @@ func _draw():
 		var flow=g.flow_info()
 		draw_controls(flow)
 		panel(Rect2(24,618,277,76))
-		label(92,648,99,"Авто  %d"%flow[0],17,LIGHT)
-		symbol("heat",Vector2(73,641),LIGHT)
-		label(191,649,92,"%d%%"%int(g.stress*100),22,GOLD if g.stress>.72 else GREEN)
-		var bar=Rect2(47,662,231,11)
-		draw_style_box(bar_style(Color("42586a")),bar)
+		var load_color:Color=Color("ff8873") if g.stress>=.9 else (GOLD if g.stress>=.72 else GREEN)
+		label(31,649,130,"На мосту  %d"%flow[0],18,LIGHT)
+		var dial:=Vector2(193,640)
+		draw_arc(dial+Vector2.DOWN*6,14,PI,TAU,24,load_color,4,true)
+		draw_line(dial+Vector2.DOWN*6,dial+Vector2.DOWN*6+Vector2.from_angle(PI+PI*clampf(g.stress,0.,1.))*11,load_color,3,true)
+		label(213,649,77,"%d%%"%int(g.stress*100),22,load_color)
+		var bar=Rect2(42,661,241,12)
+		draw_style_box(bar_style(Color("0b1c31")),bar)
 		bar.size.x*=clampf(g.stress,0.,1.)
-		if bar.size.x>1:
-			draw_style_box(bar_style(GREEN if g.stress<.72 else GOLD),bar)
-		btn("edit",315,618,76,"",true,76)
-		btn("shop",402,618,76,"",false,76)
-		btn("map",1164,618,92,"",g.completed,76)
+		if bar.size.x>1: draw_style_box(bar_style(load_color),bar)
+		for entry in [["edit",313,81,"Стройка"],["shop",402,82,"Магазин"],["map",1164,92,"Карта"]]:
+			var id:String=entry[0]
+			var rect=Rect2(entry[1],618,entry[2],76)
+			hits[id]=rect
+			var active:bool=id=="edit" or (id=="map" and g.completed)
+			button_face(rect,GOLD if active else NAVY)
+			symbol(id,rect.get_center()+Vector2(0,-12),NAVY if active else GOLD)
+			label(rect.position.x,680,rect.size.x,entry[3],16,NAVY if active else Color.WHITE)
 		if g.road_event.kind!="": draw_event(g.road_event)
 		if g.work.selected>=0: draw_inspector(g.work.selected)
 		if g.popup>0:
-			var y=233+g.popup*21
-			panel(Rect2(1060,y,139,47),NAVY,23)
-			coin(Vector2(1087,y+22))
-			label(1104,y+31,84,"+%d"%g.reward,21,GOLD)
+			var age:float=1.25-g.popup
+			var lift:=smoothstep(0.,.65,age)*16. if g.ui_motion else 0.
+			var pop:=1.+.10*sin(clampf(age/.28,0.,1.)*PI) if g.ui_motion else 1.
+			draw_set_transform(Vector2(1129,266-lift+ (13 if g.road_event.kind!="" else 0)),0.,Vector2.ONE*pop)
+			panel(Rect2(-69,-23,139,47),NAVY,23)
+			coin(Vector2(-42,-1))
+			label(-25,8,84,"+%d"%g.reward,21,GOLD)
+			draw_set_transform(Vector2.ZERO)
 	elif g.mode=="edit":
 		draw_workshop()
 	elif g.mode=="broken":
@@ -157,14 +218,14 @@ func _draw():
 		if g.failure_time<.75 and g.failed_pair.size()==2:
 			var depth=-1.31 if maxf(g.failed_pair[0].y,g.failed_pair[1].y)>0 else 1.31
 			for p in g.failed_pair:
-				var pos=g.camera.unproject_position(Vector3(p.x,p.y,depth))
+				var pos=project(Vector3(p.x,p.y,depth))
 				draw_arc(pos,21,0,TAU,32,GOLD,4,true)
 		if g.failure_time>.95:
 			panel(Rect2(347,143,586,117))
 			label(347,193,586,"Мост не выдержал",31)
 			label(347,234,586,"Нагрузка %d%%  ·  Возвращаемся к чертежу"%g.failed_percent,20,GOLD)
 	else:
-		draw_rect(Rect2(0,0,1280,720),Color(.01,.04,.12,.55))
+		draw_rect(screen,Color(.01,.04,.12,.55))
 		panel(Rect2(295,105,690,510),Color("243956"),28)
 		label(295,169,690,"Регионы",34)
 		if g.mode=="map":
@@ -173,9 +234,12 @@ func _draw():
 			label(300,505,680,"Цель • %d проездов, включая • %s"%[g.GOALS[g.level],g.Progress.NAMES[g.target()]] if not g.completed else "Регион пройден",19,LIGHT)
 		btn("close",490,531,300,"Продолжить",true)
 	if g.duration>0:
-		var y=95 if g.mode=="edit" else 539
-		panel(Rect2(230,y,820,54))
-		label(230,y+35,820,g.notice,21,GOLD)
+		if g.mode=="edit":
+			panel(Rect2(206,94,770,54))
+			label(206,129,770,g.notice,20,GOLD)
+		else:
+			panel(Rect2(230,539,820,54))
+			label(230,574,820,g.notice,21,GOLD)
 
 const LIGHT_COLORS:=[Color("68e4a5"), Color("ffd365"), Color("ff7566")]
 const LIGHT_IDS:=["green","yellow","red"]
@@ -204,7 +268,7 @@ func draw_controls(flow:Array) -> void:
 			label(103,189,237,"Репутация  %d%%"%roundi(ctrl.reputation),17,GREEN if ctrl.reputation>=80. else GOLD)
 
 	# Roadside signal doubles as a shortcut. Keep it above traffic and the left support.
-	var deck=g.camera.unproject_position(Vector3(-15.,.35,1.4))
+	var deck=project(Vector3(-15.,.35,1.4))
 	var pole=Vector2(deck.x-18.,deck.y)
 	draw_line(pole,Vector2(pole.x,239),NAVY,8,true)
 	draw_line(pole,Vector2(pole.x,239),Color("91aaba"),3,true)
@@ -232,7 +296,7 @@ func draw_controls(flow:Array) -> void:
 				for x in [-9,9]: draw_line(at+Vector2(x,-8),at+Vector2(x,8),color,4,true)
 				draw_line(at-Vector2(4,0),at+Vector2(4,0),color,3,true)
 			2: draw_rect(Rect2(at-Vector2(8,8),Vector2(16,16)),color)
-		label(rect.position.x,677,84,["Пуск","Реже","Стоп"][i],16,color)
+		label(rect.position.x,678,84,["Пуск","Реже","Стоп"][i],18,color)
 	btn("one",775,618,177,"Пропускаю…" if ctrl.release_one else "Пропустить 1",ctrl.release_one,76,18)
 	btn("heavy",964,618,187,"Тяжёлые по 1",ctrl.isolate,76,18)
 
@@ -273,23 +337,76 @@ func draw_event(event) -> void:
 		elif event.accepted and not event.active: status="Принято  ·  Проверьте мост"
 		label(x+6,178,width-12,status,16,accent)
 
+# Draw only the new joints, even when a template adds dozens of beams.
+func placed(points:Array) -> void:
+	welds.clear()
+	if not game.ui_motion: return
+	weld_time=0.
+	welds.assign(points)
+	welds.sort_custom(func(a,b): return a.x<b.x)
+
+func advance_workshop(dt:float) -> void:
+	guide_time+=dt
+	if welds.is_empty(): return
+	weld_time+=dt
+	if weld_time>.63: welds.clear()
+
+func draw_welds() -> void:
+	for i in welds.size():
+		var delay:=.29*i/maxi(1,welds.size()-1) if welds.size()>2 else 0.
+		var age:=(weld_time-delay)/.33
+		if age<0. or age>=1.: continue
+		var point:=joint(welds[i])
+		var glow:=Color("ffe590",1.-age)
+		draw_arc(point,12.+18.*ease(age,.5),0,TAU,32,glow,3.,true)
+		if game.low_quality: continue
+		for ray in 5:
+			var dir:=Vector2.from_angle(ray*TAU/5.+i)
+			draw_line(point+dir*(15.+age*22.),point+dir*(22.+age*19.),glow,2.5,true)
+
+func draw_material(i:int) -> void:
+	var rect:=Rect2(22+i*174,619,164,76)
+	hits["t"+str(i)]=rect
+	var active:bool=game.work.tool==i
+	var ink:=NAVY if active else Color.WHITE
+	button_face(rect,GOLD if active else NAVY)
+	var center:=rect.get_center()
+	if i==3:
+		label(rect.position.x,662,164,"Ластик",21,ink)
+		return
+	var cost:=ceili(game.t.PRICE[i]*(1.-.08*game.upgrades[4]))
+	var sample:Color=[Color("bf7840"),Color("dc593d"),Color("77adce")][i]
+	draw_set_transform(center+Vector2(-47,0),-.54)
+	draw_rect(Rect2(-19,-8,38,16),Color("14253a"))
+	draw_rect(Rect2(-18,-6,36,12),sample.darkened(.28))
+	for y in [-5,3]: draw_rect(Rect2(-18,y,36,3),sample.lightened(.18))
+	for x in [-12,12]:
+		draw_circle(Vector2(x,0),2,Color("ffefb5"),true,-1,true)
+	draw_set_transform(Vector2.ZERO)
+	label(center.x-26,650,94,game.t.LABEL[i],20,ink)
+	label(center.x-26,677,94,str(cost),19,NAVY if active else GOLD)
+
 func draw_workshop():
 	var g=game
 	var w=g.work
 	var t=g.t
-	var origin=w.project(g.camera,Vector2.ZERO)
-	var scale=w.project(g.camera,t.GRID)-origin
-	var faint=Color(.95,.98,1.,.47)
+	var origin=joint(Vector2.ZERO)
+	var scale=joint(t.GRID)-origin
+	var faint=Color(.91,.97,1.,.76)
+	var guide:=Color(.67,.9,1.,.135)
+	for col in range(-8,9):
+		draw_line(origin+Vector2(col,-4)*scale,origin+Vector2(col,3)*scale,guide,1.3,true)
 	for row in range(-4,4):
+		if row==0: continue
+		draw_line(origin+Vector2(-8,row)*scale,origin+Vector2(8,row)*scale,guide,1.3,true)
 		for col in range(-8,9):
-			if row==0: continue
 			var dot=origin+Vector2(col,row)*scale
-			draw_circle(dot,3.8,Color(.02,.12,.17,.4),true,-1,true)
-			draw_circle(dot,2.4,faint,true,-1,true)
+			draw_circle(dot,4.7,Color(.02,.12,.17,.68),true,-1,true)
+			draw_circle(dot,2.9,faint,true,-1,true)
 	for i in t.N:
 		if t.bars[i][2]<0:
 			draw_dashed_line(origin+Vector2((i-4)*2*scale.x,0),origin+Vector2((i-3)*2*scale.x,0),faint,4,11)
-	var hint="Соедините золотые опоры или нажмите «Схема» для быстрого старта"
+	var hint="Соедините золотые опоры или выберите «Схема»"
 	if t.complete():
 		hint="Соедините точки треугольниками  ·  Нажмите на балку для улучшения"
 		if t.stable:
@@ -298,7 +415,7 @@ func draw_workshop():
 			for i in w.forecast.size():
 				if w.forecast[i]<=1.: continue
 				var bar=t.bars[i]
-				var at=w.project(g.camera,(t.points[bar[0]]+t.points[bar[1]])*.5)
+				var at=joint((t.points[bar[0]]+t.points[bar[1]])*.5)
 				draw_circle(at,13,Color("be3228"),true,-1,true)
 				label(at.x-12,at.y+7,24,"!",20)
 	if g.failed_pair.size()==2:
@@ -313,10 +430,10 @@ func draw_workshop():
 	if w.down!=w.NONE and w.down.distance_to(w.cursor)>=13:
 		anchor=w.grid_point(g.camera,w.down)
 	if anchor!=w.NONE:
-		var p=w.project(g.camera,anchor)
+		var p=joint(anchor)
 		var dest=w.grid_point(g.camera,w.cursor)
 		if dest!=w.NONE and anchor!=dest:
-			var q=w.project(g.camera,dest)
+			var q=joint(dest)
 			var road=anchor.y==0 and dest.y==0
 			var ok=road or (anchor.distance_to(dest)<=7 and anchor.y*dest.y>=0)
 			draw_dashed_line(p,q,GREEN if ok else Color.SALMON,6,12)
@@ -325,37 +442,52 @@ func draw_workshop():
 		else: hint="Выберите вторую точку"
 		draw_circle(p,12,GOLD)
 	for i in t.points.size():
-		var p=w.project(g.camera,t.points[i])
+		var p=joint(t.points[i])
 		var edge=i==0 or i==t.N
+		if edge and not t.complete() and g.show_hints:
+			var wave:=.5+.5*sin(guide_time*3.) if g.ui_motion else 0.
+			draw_circle(p,23+wave*4,Color(GOLD,.20),true,-1,true)
+			draw_arc(p,20+wave*4,0,TAU,32,Color(GOLD,.91-.48*wave),2.5,true)
+		if anchor==t.points[i]: draw_arc(p,19,0,TAU,32,GOLD,3,true)
 		draw_circle(p,16 if edge else 12,NAVY,true,-1,true)
 		draw_circle(p,11 if edge else 7,GOLD if edge or anchor==t.points[i] else Color.WHITE,true,-1,true)
+	draw_welds()
 	if w.tool==4: hint="Ремонт  ·  Коснитесь изношенной секции"
-	if g.road_event.kind!="":
-		panel(Rect2(24,163,318,48))
-		label(24,195,318,g.road_event.TITLES[g.road_event.kind]+"  ·  Пауза",17,GOLD)
-	if g.recovery_credit>0:
-		panel(Rect2(24,163,318,48))
-		label(24,195,318,"Резерв на ремонт  +%d"%g.recovery_credit,18,GREEN)
+	var status:=""
+	if g.road_event.kind!="": status=g.road_event.TITLES[g.road_event.kind]+"  ·  Пауза"
+	if g.recovery_credit>0: status="Резерв на ремонт  +%d"%g.recovery_credit
+	if status!="":
+		panel(Rect2(990,94,266,54))
+		label(990,129,266,status,16,GREEN if g.recovery_credit>0 else GOLD)
 	if g.duration<=0 and (g.show_hints or not g.failed_pair.is_empty()):
-		panel(Rect2(206,95,868,54))
-		label(206,130,868,hint,19,GOLD if g.money<g.build_cost() else LIGHT)
+		var span:=770 if status!="" else 868
+		panel(Rect2(206,94,span,54))
+		label(206,129,span,hint,19,GOLD if g.money<g.build_cost() else LIGHT)
 	btn("pause",1196,22,60,"",false,56)
 	btn("flow",24,91,170,"Плотный +22%" if w.rush else "Поток • обычный",w.rush,56,17)
 	btn("heat",900,22,65,"",w.heat,56,18)
-	btn("template",977,22,126,"Схема",false,56,19)
+	btn("template",977,22,126,"Схема",g.first_build and not t.complete(),56,20)
 	if not g.first_build and g.failed_pair.is_empty(): btn("cancel",1114,22,65,"",false,56,19)
-	for i in 4:
-		btn("t"+str(i),22+i*174,625,164,t.LABEL[i]+"  "+str(ceili(t.PRICE[i]*(1.-.08*g.upgrades[4]))) if i<3 else "Ластик",i==w.tool,68,20)
-	btn("service",714,625,62,"",w.tool==4,68)
-	btn("undo",783,625,60,"",false,68)
-	btn("clear",848,625,141,"Очистить",false,68)
-	btn("run",1000,625,258,"Открыть мост  ·  %d"%g.build_cost(),true,68,21)
+	for i in 4: draw_material(i)
+	btn("service",714,619,62,"",w.tool==4,76)
+	btn("undo",783,619,60,"",false,76)
+	btn("clear",848,619,141,"Очистить",false,76)
+	var ready_to_run:bool=t.stable and t.complete() and g.money>=g.build_cost()
+	var start:=Rect2(1000,619,258,76)
+	hits.run=start
+	var warning:bool=ready_to_run and w.forecast.max()>1.
+	button_face(start,(GOLD if warning else GREEN) if ready_to_run else NAVY)
+	var ink:=NAVY if ready_to_run else LIGHT
+	if warning:
+		label(1000,649,258,"Открыть мост  ·  %d"%g.build_cost(),20,ink)
+		label(1000,676,258,"Риск перегрузки",17,ink)
+	else: label(1000,662,258,"Открыть мост  ·  %d"%g.build_cost(),21,ink)
 	if w.selected>=0: draw_inspector(w.selected)
 
 func draw_outline(i,color):
 	var b=game.t.bars[i]
-	var p=game.work.project(game.camera,game.t.points[b[0]])
-	var q=game.work.project(game.camera,game.t.points[b[1]])
+	var p=joint(game.t.points[b[0]])
+	var q=joint(game.t.points[b[1]])
 	draw_line(p,q,color,23,true)
 	draw_line(p,q,NAVY,16,true)
 	draw_line(p,q,game.beams[i].material_override.albedo_color,11,true)
@@ -367,8 +499,9 @@ func draw_inspector(i):
 	var mat=b[2]
 	var p=t.points[b[0]]
 	var q=t.points[b[1]]
-	var center=g.camera.unproject_position(Vector3((p.x+q.x)*.5,(p.y+q.y)*.5,g.beams[i].position.z))
-	var at=Vector2(clampf(center.x,70,1210),clampf(center.y-68,207,531))
+	var center=project(Vector3((p.x+q.x)*.5,(p.y+q.y)*.5,g.beams[i].position.z))
+	var y:float=center.y+68 if center.y<249 else center.y-68
+	var at=Vector2(clampf(center.x,80,1200),clampf(y,207,531))
 	var quick=g.mode=="run"
 	var repair=mat==2 and t.repair_cost(i)>0
 	var price=g.quick_cost(i)
@@ -383,7 +516,7 @@ func draw_inspector(i):
 	var tint=GREEN if price+(0 if quick else g.work.total)<=g.money+g.recovery_credit else Color("ff977c")
 	var base=at-Vector2(24,0)
 	draw_circle(base,24,tint,true,-1,true)
-	var lift=sin(Time.get_ticks_msec()*.006)*3. if g.ui_motion else 0.
+	var lift=sin(g.valley.phase*6.)*3. if g.ui_motion else 0.
 	draw_set_transform(base+Vector2(0,lift))
 	if repair:
 		draw_line(Vector2(-11,0),Vector2(11,0),NAVY,6,true)

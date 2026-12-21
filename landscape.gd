@@ -17,6 +17,12 @@ func face(a:Vector2,b:Vector2,c:Vector2,tint:Color):
 
 func ridge(heights:Array,base:Color,snow:Color):
 	var left=Vector2(-20,heights[0])
+	for side in [-1,1]:
+		var edge=Vector2(20*side,heights[0] if side<0 else heights.back())
+		var summit=Vector2(26*side,edge.y+2.3)
+		var base_point=Vector2(20*side,-5)
+		face(edge,summit,base_point,base)
+		face(base_point,summit,Vector2(33*side,-5),base.darkened(.08))
 	for i in range(1,heights.size()):
 		var right=Vector2(-20.+40.*i/(heights.size()-1),heights[i])
 		var mid=left.lerp(right,.52)+Vector2(0,rng.randf_range(-.37,.28))

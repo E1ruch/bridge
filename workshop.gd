@@ -173,5 +173,6 @@ func pointer(game,pos,pressed):
 	var error=connect_grid(t,from,dest)
 	if error.is_empty():
 		game.duration=0
+		if selected<0: game.hud.placed([from,dest])
 		game.rebuild()
 	else: game.say(error)

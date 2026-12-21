@@ -59,7 +59,9 @@ func add_target(id, bounds, caption):
 	button.position = bounds.position
 	button.size = bounds.size
 	button.accessibility_name = caption
-	button.focus_mode = Control.FOCUS_NONE
+	button.focus_mode = Control.FOCUS_ALL
+	button.focus_entered.connect(queue_redraw)
+	button.focus_exited.connect(queue_redraw)
 	button.mouse_default_cursor_shape = CURSOR_POINTING_HAND
 	button.button_down.connect(set_pressed_id.bind(id))
 	button.button_up.connect(set_pressed_id.bind(NONE))
@@ -79,6 +81,7 @@ func open():
 	for id in ITEMS:
 		buttons[id].disabled = game.upgrades[id] >= game.UPGRADE_LIMIT
 	show()
+	buttons[CLOSE].grab_focus()
 	if opening: opening.kill()
 	if not game.ui_motion:
 		modulate.a=1.
@@ -87,9 +90,6 @@ func open():
 		return
 	modulate.a = 0.
 	position.y = 14.
-	# Keep the backdrop covering the viewport during the short entrance.
-	background.position.y = -16.
-	background.size.y = size.y + 32.
 	opening = create_tween().set_parallel()
 	opening.tween_property(self, "modulate:a", 1., .14)
 	opening.tween_property(self, "position:y", 0., .2).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
@@ -115,6 +115,7 @@ func feedback(id, missing):
 	feedback_id = id
 	shortage = missing
 	buttons[id].disabled = game.upgrades[id] >= game.UPGRADE_LIMIT
+	if buttons[id].disabled: buttons[CLOSE].grab_focus()
 	if response: response.kill()
 	response = create_tween()
 	if game.ui_motion: response.tween_method(animate_feedback, 0., .4, .4)
@@ -216,17 +217,33 @@ func draw_row(id, origin:Vector2):
 		draw_set_transform(origin+Vector2(68,53-4*bounce))
 		match id:
 			4:
-				for y in [-18,0,18]:
-					box(Rect2(-34,y-7,68,14),Color("ffc773"),4)
-					draw_line(Vector2(-25,y),Vector2(17,y),Color("ae632d"),3,true)
+				for i in 3:
+					var x:=-41.+i*4
+					var y:=6.-i*17
+					var c:Color=[Color("cc7430"),Color("dd4933"),Color("5ba4ce")][i]
+					surface(Rect2(x,y,74,18),4,c.lightened(.26),c.darkened(.24),Color("142540"),2)
+					draw_line(Vector2(x+3,y+3),Vector2(x+70,y+3),c.lightened(.57),2,true)
+					for dx in [10,64]:
+						draw_circle(Vector2(x+dx,y+10),4,Color("263b57"),true,-1,true)
+						draw_circle(Vector2(x+dx,y+9),2.6,WHITE,true,-1,true)
 			5:
-				draw_colored_polygon([Vector2(-28,-23),Vector2(0,-32),Vector2(28,-23),Vector2(23,11),Vector2(0,33),Vector2(-23,11)],MINT)
-				draw_polyline([Vector2(-15,0),Vector2(-4,11),Vector2(15,-12)],Color("12545c"),6,true)
+				var outline:=PackedVector2Array([Vector2(-34,-24),Vector2(0,-35),Vector2(34,-24),Vector2(29,12),Vector2(17,26),Vector2(0,36),Vector2(-17,26),Vector2(-29,12)])
+				for layer in [1.,.91,.77]:
+					var points:=Transform2D.IDENTITY.scaled(Vector2.ONE*layer)*outline
+					var tint:=Color("152f52") if layer==1. else (Color("ffc451") if layer>.8 else Color("239889"))
+					draw_colored_polygon(points,tint)
+				draw_colored_polygon([Vector2(0,-26),Vector2(0,26),Vector2(-12,18),Vector2(-21,8),Vector2(-25,-17)],Color("41bd97"))
+				draw_polyline([Vector2(-15,0),Vector2(-4,11),Vector2(15,-12)],WHITE,6,true)
 			6:
-				draw_rect(Rect2(-41,-21,50,35),Color("ffb743"))
-				draw_rect(Rect2(12,-13,23,27),Color("69cbea"))
-				for x in [-26,22]: draw_circle(Vector2(x,16),9,Color("11233d"))
-				icon(Rect2(-28,-20,35,35),COIN)
+				surface(Rect2(-47,-26,54,43),6,Color("ffe16d"),Color("dc7b18"),Color("152643"),2)
+				surface(Rect2(7,-16,32,34),6,Color("67cfeb"),Color("177bb7"),Color("152643"),2)
+				box(Rect2(15,-12,20,13),Color("1a3856"),3)
+				box(Rect2(-47,12,89,8),Color("c4d6db"),3)
+				for x in [-30,24]:
+					draw_circle(Vector2(x,18),12,Color("11233d"),true,-1,true)
+					draw_circle(Vector2(x,18),6,Color("b1cce3"),true,-1,true)
+					draw_circle(Vector2(x,18),3,Color("334962"),true,-1,true)
+				icon(Rect2(-37,-22,35,35),COIN)
 		draw_set_transform(origin)
 	text_at(Vector2(134,40),item[0],26,WHITE,286)
 	if active and shortage>0:
@@ -242,6 +259,8 @@ func draw_row(id, origin:Vector2):
 func draw_target(id):
 	var button = buttons[id]
 	var r = button.get_rect()
+	if button.has_focus():
+		box(r.grow(4),Color.TRANSPARENT,39 if id==CLOSE else 27,MINT)
 	var down = pressed_id == id
 	if feedback_id == id and feedback_time < .24:
 		var f = feedback_time/.24

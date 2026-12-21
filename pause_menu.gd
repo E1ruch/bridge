@@ -12,9 +12,13 @@ var origin := "home"
 var buttons := {}
 var feedback := ""
 var failed := false
+var logo:=FontVariation.new()
+var entrance:Tween
 
 func _ready() -> void:
 	size=Vector2(1280,720)
+	logo.base_font=ThemeDB.fallback_font
+	logo.variation_embolden=1.05
 	mouse_filter=MOUSE_FILTER_STOP
 	hide()
 
@@ -54,7 +58,7 @@ func row(id:String, title:String, y:int, primary:=false, danger:=false) -> void:
 		b.position.x=142+252*buttons.size()
 		b.size=Vector2(240,62)
 	b.mouse_default_cursor_shape=CURSOR_POINTING_HAND
-	var face:=GOLD if primary else Color("2b465f")
+	var face:=GOLD if primary else Color("304c69")
 	var ink:=INK if primary else (CORAL if danger else Color.WHITE)
 	b.add_theme_font_size_override("font_size",21)
 	for state in ["normal","hover","pressed","focus"]:
@@ -62,6 +66,10 @@ func row(id:String, title:String, y:int, primary:=false, danger:=false) -> void:
 		if state=="hover": bg=face.lightened(.10)
 		if state=="pressed": bg=face.darkened(.12)
 		var box:=style(Color.TRANSPARENT,MINT) if state=="focus" else style(bg)
+		if state!="focus":
+			box.border_color=bg.darkened(.27)
+			box.border_width_bottom=1 if state=="pressed" else 4
+			box.content_margin_bottom=box.border_width_bottom
 		if page=="main": box.content_margin_left=36.
 		b.add_theme_stylebox_override(state,box)
 	for key in ["font_color","font_hover_color","font_pressed_color","font_focus_color"]:
@@ -100,7 +108,14 @@ func draw_icon(b:Button,id:String,c:Color) -> void:
 	b.draw_set_transform(Vector2.ZERO)
 
 func display(screen:String, focus_id:="") -> void:
+	var changing:=page!=screen or focus_id==""
 	page=screen
+	if changing or not game.ui_motion:
+		if entrance: entrance.kill()
+		modulate.a=1.
+		if game.ui_motion:
+			entrance=create_tween()
+			entrance.tween_property(self,"modulate:a",1.,.16).from(.32).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	feedback=""
 	for b in buttons.values():
 		b.hide()
@@ -166,7 +181,9 @@ func choose(id:String) -> void:
 				"hints": game.show_hints=not game.show_hints
 				"motion":
 					game.ui_motion=not game.ui_motion
-					if not game.ui_motion: game.hud.xp.clear_effect()
+					if not game.ui_motion:
+						game.hud.xp.clear_effect()
+						game.hud.welds.clear()
 			display("settings",id)
 			report(game.save(),"Настройки сохранены")
 		"confirm":
@@ -189,10 +206,22 @@ func draw_title() -> void:
 	var panel:=style(INK,Color("48637a"))
 	panel.shadow_size=10
 	panel.shadow_color=Color(0,.02,.08,.28)
-	draw_style_box(panel,Rect2(426,26,428,98))
-	line(76,TITLES.main,40,GOLD)
+	# A raised, two-tone wordmark remains legible over both day and night skies.
+	var origin:=Vector2(300,85)
+	var span:=680
+	var px:=65
+	draw_string_outline(logo,origin+Vector2(0,5),TITLES.main,HORIZONTAL_ALIGNMENT_CENTER,span,px,14,Color("102039"))
+	draw_string_outline(logo,origin,TITLES.main,HORIZONTAL_ALIGNMENT_CENTER,span,px,12,INK)
+	draw_string(logo,origin+Vector2(0,4),TITLES.main,HORIZONTAL_ALIGNMENT_CENTER,span,px,Color("b0672c"))
+	draw_string(logo,origin,TITLES.main,HORIZONTAL_ALIGNMENT_CENTER,span,px,Color("ffcc55"))
+	var left:=640.-logo.get_string_size(TITLES.main,HORIZONTAL_ALIGNMENT_LEFT,-1,px).x*.5
+	draw_string(logo,Vector2(left,85),"Bridge",HORIZONTAL_ALIGNMENT_LEFT,-1,px,Color("fff6df"))
 	var subtitle:String=game.NAMES[game.level]+"   ·   Ур. "+str(game.Progress.rank_at(game.progress.xp)) if game.has_session else "Постройте свой первый мост"
-	line(105,subtitle,18,LIGHT)
+	draw_style_box(panel,Rect2(458,108,364,42))
+	line(136,subtitle,19,LIGHT)
+	for side in [-1,1]:
+		var pin:=Vector2(477 if side<0 else 803,129)
+		draw_circle(pin,4,GOLD,true,-1,true)
 	draw_style_box(panel,Rect2(128,600,1024,90))
 	if feedback!="" or game.save_blocked:
 		draw_style_box(panel,Rect2(424,536,432,48))
@@ -202,7 +231,7 @@ func _draw() -> void:
 	if page=="main":
 		draw_title()
 		return
-	draw_rect(Rect2(Vector2.ZERO,size),Color(.025,.065,.13,.62))
+	draw_rect(game.hud.screen,Color(.025,.065,.13,.62))
 	var confirm:=page in ["restart","exit"]
 	var top:=190 if confirm else (80 if page=="home" else 112)
 	var panel:=style(INK,Color("48637a"))

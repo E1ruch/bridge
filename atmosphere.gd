@@ -10,7 +10,7 @@ func build(camera:Camera3D,region:int):
 	horizon.shader=preload("res://horizon.gdshader")
 	horizon.set_shader_parameter("cloud_map",CLOUDS)
 	backdrop.mesh=QuadMesh.new()
-	backdrop.mesh.size=Vector2(34.1,19.2)
+	backdrop.mesh.size=Vector2(68.,38.25)
 	backdrop.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	backdrop.material_override=horizon
 	add_child(backdrop)
@@ -56,4 +56,5 @@ func update_sky(time:float,day:float,dusk:float,storm:float,editing:bool):
 	motes.set_shader_parameter("clock",time)
 	motes.set_shader_parameter("intensity",amount)
 	motes.set_shader_parameter("tint",Vector3(1,.9,.61).lerp(Vector3(1,.62,.27),dusk))
-	return sun_pos.x/1.77778
+	# Sky coordinates are measured in camera heights from the design frame's left edge.
+	return (Vector2(sun_pos.x,moon_pos.x)-Vector2.ONE*(8./9.))*19.125
