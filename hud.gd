@@ -13,6 +13,7 @@ const GREEN=Color("82e4b7")
 const LIGHT=Color("c8d9dd")
 var font=FontVariation.new()
 var styles={}
+var regions=preload("res://region_map.gd").new()
 var board=preload("res://contract_board.gd").new()
 var xp=preload("res://experience_hud.gd").new()
 var menu=preload("res://pause_menu.gd").new()
@@ -155,6 +156,9 @@ func _draw():
 	hits.clear()
 	var g=game
 	if menu.visible or g.mode=="shop": return
+	if g.mode=="map":
+		regions.draw(self)
+		return
 	if g.mode=="contracts":
 		board.draw(self,g.contracts)
 		return
@@ -205,7 +209,7 @@ func _draw():
 			var id:String=entry[0]
 			var rect=Rect2(entry[1],618,entry[2],76)
 			hits[id]=rect
-			var active:bool=id=="edit" or (id=="map" and g.completed)
+			var active:bool=id=="edit"
 			button_face(rect,GOLD if active else NAVY)
 			symbol(id,rect.get_center()+Vector2(0,-12),NAVY if active else GOLD)
 			label(rect.position.x,680,rect.size.x,entry[3],16,NAVY if active else Color.WHITE)
@@ -227,15 +231,6 @@ func _draw():
 		btn("pause",1196,22,60,"",false,56)
 		g.crash.draw(self)
 		return
-	else:
-		draw_rect(screen,Color(.01,.04,.12,.55))
-		panel(Rect2(295,105,690,510),Color("243956"),28)
-		label(295,169,690,"Регионы",34)
-		if g.mode=="map":
-			for i in 6:
-				btn("m"+str(i),320+i%2*330,210+int(i/2)*93,308,g.NAMES[i] if i<=g.unlocked else "Закрыто  ·  %d"%(i+1),i==g.level)
-			label(300,505,680,"Цель • %d проездов, включая • %s"%[g.GOALS[g.level],g.Progress.NAMES[g.target()]] if not g.completed else "Регион пройден",19,LIGHT)
-		btn("close",490,531,300,"Продолжить",true)
 	if g.duration>0:
 		if g.mode=="edit":
 			panel(Rect2(206,94,770,54))

@@ -2,6 +2,11 @@ extends SceneTree
 
 const Game=preload("res://main.gd")
 const Progress=preload("res://progression.gd")
+# Keep exercising the archived campaign without exposing it in the game.
+class CampaignGame extends "res://main.gd":
+	func region_released(index:int) -> bool:
+		return index>=0 and index<NAMES.size()
+
 var passed:=0
 var failed:=0
 var slot:=OS.get_temp_dir().path_join("xp_test_%s.json"%Time.get_ticks_usec())
@@ -17,7 +22,7 @@ func _initialize() -> void:
 	call_deferred("run_all")
 
 func run_all() -> void:
-	for name in ["awards","workshop","unlock","transport","flow_recovery","placement","mobile_layout","migration","campaign","pause_menu","main_menu","road_events","signal_control","lesson_flow","crash_review","contracts"]:
+	for name in ["awards","workshop","unlock","transport","flow_recovery","placement","mobile_layout","migration","campaign","pause_menu","main_menu","road_events","signal_control","lesson_flow","crash_review","contracts","region_map"]:
 		if await call(name)!=true: check(false,"Interrupted "+name)
 		if is_instance_valid(g): g.free()
 		for suffix in ["",".tmp",".bak"]:
@@ -25,8 +30,8 @@ func run_all() -> void:
 	print("Progression: %d passed, %d failed"%[passed,failed])
 	quit(1 if failed>0 else 0)
 
-func start(enter_game:=true,with_lesson:=false) -> void:
-	g=Game.new()
+func start(enter_game:=true,with_lesson:=false,campaign_preview:=false) -> void:
+	g=CampaignGame.new() if campaign_preview else Game.new()
 	g.sound.playback_enabled=false # Accelerated simulation. Real playback runs in audio_test.gd.
 	g.save_path=slot
 	root.add_child(g)
@@ -140,7 +145,7 @@ func unlock() -> bool:
 	for i in 330: g._process(.05)
 	check(g.admitted==1 and g.mode=="run","reinforced bridge passes")
 	g.free()
-	start()
+	start(true,false,true)
 	check(g.admitted==1 and g.fleet[1]==1,"crossing persisted")
 	g.load_level(1)
 	check(g.admitted==0 and g.flow_tier==1 and g.progress.xp==115,"map transition")
@@ -252,7 +257,7 @@ func migration() -> bool:
 	return true
 
 func campaign() -> bool:
-	start()
+	start(true,false,true)
 	for region in 6:
 		if region>0:
 			g.action("map")
@@ -811,7 +816,7 @@ func contracts() -> bool:
 	g.action("task_traffic")
 	check(g.money==balance+130,"regional bonus once")
 	g.free()
-	start()
+	start(true,false,true)
 	board=g.contracts
 	check("traffic" in board.claimed and not board.available("traffic",25) and board.finished==1,"claims persist")
 	g.remember()
@@ -863,4 +868,52 @@ func contracts() -> bool:
 	board.progress=5
 	g.begin_failure(g.t.loads(g.weights(),1.))
 	check(board.progress==0 and board.active=="safe","collapse restarts safe streak")
+	return true
+
+func region_map() -> bool:
+	start()
+	g.action("template")
+	g.t.bars[21][2]=2
+	g.action("run")
+	g.traffic=g.GOALS[0]
+	g.approved=true
+	g.admitted=1
+	var before:int=g.money
+	g.check_goal()
+	g.check_goal()
+	check(g.completed and g.money==before+180 and g.unlocked==0,"valley goal pays once without unlocking pass")
+	g.action("map")
+	var snapshot=g.signals.snapshot()
+	g._process(10.)
+	for i in range(1,6):
+		g.action("m"+str(i))
+		g.load_level(i)
+		check(g.mode=="map" and g.level==0,"locked region "+str(i))
+	g.action("m0")
+	check(g.mode=="run" and g.signals.snapshot()==snapshot,"map closes without resetting traffic")
+	g.action("map")
+	g.navigate_back()
+	check(g.mode=="run","map back")
+	var data=g.read_slot(slot)
+	var old_design=g.t.snapshot()
+	data.level=2
+	data.unlocked=4
+	data.records["2"]=old_design.duplicate(true)
+	data.records["2"].traffic=56
+	data.draft=old_design.duplicate(true)
+	data.draft.bars[0][2]=0
+	data.running=false
+	check(g.write_slot(data),"previous release slot")
+	g.free()
+	start()
+	check(g.level==0 and g.traffic==12 and g.completed and g.t.snapshot()==old_design,"locked save resumes valley with its own design")
+	check(g.money==before+180 and g.records["2"].traffic==56 and g.records["2"].parked_draft.bars[0][2]==0,"preserve money and other region draft")
+	g.action("map")
+	g.action("m2")
+	check(g.level==0 and g.mode=="map","old unlock cannot bypass release gate")
+	g.action("resume_map")
+	g.save()
+	g.free()
+	start()
+	check(g.mode=="run" and g.level==0 and g.records["2"].parked_draft.bars[0][2]==0,"parked draft survives relaunch")
 	return true

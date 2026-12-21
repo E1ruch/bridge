@@ -211,7 +211,12 @@ func hide_title_scene() -> void:
 	bridge.show()
 	valley.animate(0.,mini(2,traffic/6),mode=="edit")
 
+# Separate the shipped regions from the player's saved campaign progress.
+func region_released(index:int) -> bool:
+	return index==0
+
 func load_level(index):
+	if not region_released(index): return
 	hide_title_scene()
 	if valley:
 		remove_child(valley)
@@ -227,6 +232,8 @@ func load_level(index):
 	apply_quality()
 	t=base_design()
 	var data=records.get(str(level),{})
+	if draft.is_empty() and data.has("parked_draft"):
+		draft=data.parked_draft
 	rush=data.get("rush",false)
 	traffic=int(data.get("traffic",0))
 	completed=data.get("completed",false)
@@ -306,8 +313,11 @@ func check_goal() -> void:
 	if admitted<target() or traffic<GOALS[level]: return
 	completed=true
 	money+=180
-	unlocked=maxi(unlocked,mini(level+1,NAMES.size()-1))
-	say("Все регионы пройдены!  +180" if level==5 else "Открыт регион «%s»  +180"%NAMES[level+1],4)
+	if region_released(level+1):
+		unlocked=maxi(unlocked,level+1)
+		say("Открыт регион «%s»  +180"%NAMES[level+1],4)
+	else:
+		say("Цель региона выполнена!  +180 монет",4)
 	save()
 
 func speed():
@@ -420,6 +430,14 @@ func restore():
 		last_income=int(seconds*income_per_minute()*.08/60.)
 		money+=last_income
 		if last_income>0: say("Пока вас не было   +%d монет"%last_income,5)
+	if not region_released(level):
+		# Keep unfinished work attached to its own region, never the valley.
+		if not draft.is_empty():
+			if not records.has(str(level)): records[str(level)]={}
+			records[str(level)].parked_draft=draft
+			draft={}
+		level=0
+		first_build=not records.get("0",{}).has("bars")
 
 func navigate_back() -> void:
 	if hud.menu.visible: hud.menu.back()
@@ -553,10 +571,11 @@ func _process(dt):
 	if hud.menu.visible:
 		if title_scene: title_scene.advance(dt)
 		return
+	if mode=="map": return
 	duration-=dt
 	popup-=dt
 	hud.queue_redraw()
-	if mode in ["shop","map","contracts"]: return
+	if mode in ["shop","contracts"]: return
 	hud.xp.advance(dt)
 	if mode=="run" and not lesson.active: road_event.tick(self,dt)
 	var flood:float=(crash.water_y+7.3)/4.4 if mode=="broken" else road_event.intensity("flood")
@@ -952,19 +971,25 @@ func action(id):
 			contracts.save_failed=false
 			contracts.confirming=false
 			mode=id
-		"map": mode=id
+		"map":
+			mode=id
+			hud.queue_redraw()
 		"shop":
 			mode="shop"
 			hud.hits.clear()
 			hud.queue_redraw()
 			hud.shop.open()
-		"close":
+		"close","resume_map":
 			if mode=="shop": hud.shop.close()
 			mode="run"
 		_:
 			idx=int(id.substr(1))
 			if id[0]=="t": work.tool=idx
-			if id[0]=="m" and idx<=unlocked:
+			if id[0]=="m":
+				if mode!="map" or not region_released(idx) or idx>unlocked: return
+				if idx==level:
+					mode="run"
+					return
 				remember()
 				load_level(idx)
 				save()
@@ -1207,13 +1232,11 @@ func smoke():
 	for i in 3500: _process(.016)
 	assert(progress.xp>=100)
 	for i in 900: _process(.016)
-	assert(unlocked>=1)
+	assert(completed and unlocked==0)
 	action("map")
 	action("m1")
-	assert(level==1 and mode=="edit" and not t.stable)
-	work.connect_grid(t,t.points[0],t.points[9])
-	rebuild()
-	action("run")
+	assert(level==0 and mode=="map")
+	action("m0")
 	assert(mode=="run")
 	action("edit")
 	work.tool=0
