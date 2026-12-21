@@ -5,7 +5,8 @@ const GOLD := Color("ffca68")
 const MINT := Color("92e7bf")
 const LIGHT := Color("c5d7e5")
 const CORAL := Color("ffb29f")
-const TITLES := {"main":"Bridge Tycoon","home":"Пауза", "settings":"Настройки", "restart":"Новая игра?", "exit":"Выйти из игры?"}
+const TITLES := {"audio":"Звук и вибрация","main":"Bridge Tycoon","home":"Пауза", "settings":"Настройки", "restart":"Новая игра?", "exit":"Выйти из игры?"}
+const MIX_NAMES:={"Music":"Музыка","World":"Окружение","Effects":"Эффекты"}
 var game
 var page := "home"
 var origin := "home"
@@ -32,7 +33,8 @@ func open(screen:="home") -> void:
 	display(origin)
 
 func back() -> void:
-	if page=="main": display("exit")
+	if page=="audio": display("settings","audio")
+	elif page=="main": display("exit")
 	elif page=="home": resume_game()
 	else: display(origin,page)
 
@@ -146,7 +148,19 @@ func display(screen:String, focus_id:="") -> void:
 			row("quality","Графика  ·  "+("Экономная" if game.low_quality else "Высокая"),246)
 			row("hints","Подсказки стройки  ·  "+("Вкл" if game.show_hints else "Выкл"),312)
 			row("motion","Анимации интерфейса  ·  "+("Вкл" if game.ui_motion else "Выкл"),378)
-			row("back","Назад",470,true)
+			row("audio","Звук и вибрация",444)
+			row("back","Назад",510,true)
+		"audio":
+			var y:=224
+			for bus in MIX_NAMES:
+				for sign in ["-","+"]:
+					var id:String=bus+sign
+					row(id,"−" if sign=="-" else "+",y)
+					buttons[id].size=Vector2(66,56)
+					if sign=="+": buttons[id].position.x=772
+				y+=69
+			row("vibration","Вибрация  ·  "+("Вкл" if game.sound.vibration else "Выкл"),435)
+			row("back","Назад",510,true)
 		"restart","exit":
 			row("back","Отмена",374,true)
 			row("confirm","Начать заново" if page=="restart" else ("Сохранить и выйти" if game.has_session else "Выйти"),440,false,true)
@@ -154,8 +168,34 @@ func display(screen:String, focus_id:="") -> void:
 	first.grab_focus()
 	queue_redraw()
 
+func _gui_input(event:InputEvent) -> void:
+	if page!="audio" or not event is InputEventMouseButton: return
+	if not event.pressed or event.button_index!=MOUSE_BUTTON_LEFT: return
+	var y:=224
+	for bus in MIX_NAMES:
+		if Rect2(516,y,248,56).has_point(event.position):
+			var fraction:=clampf((event.position.x-528.)/224.,0.,1.)
+			game.sound.volume(bus,roundi(fraction*20.)*5)
+			game.sound.cue("tap")
+			report(game.save(),"Настройки сохранены")
+			accept_event()
+			return
+		y+=69
+
 func choose(id:String) -> void:
 	if not visible or not buttons.has(id) or buttons[id].disabled: return
+	if page=="audio" and id!="back":
+		if id=="vibration":
+			game.sound.vibration=not game.sound.vibration
+			game.sound.pulse(42)
+			display("audio",id)
+		else:
+			var bus:=id.left(-1)
+			game.sound.volume(bus,game.sound.levels[bus]+(5 if id.ends_with("+") else -5))
+		game.sound.cue("tap")
+		report(game.save(),"Настройки сохранены")
+		return
+	game.sound.cue("tap")
 	match id:
 		"resume": resume_game()
 		"back": back()
@@ -173,7 +213,7 @@ func choose(id:String) -> void:
 					game.has_session=false
 					game.lesson.active=false
 					report(false,"")
-		"settings","exit": display(id)
+		"settings","audio","exit": display(id)
 		"save": report(game.save(),"Игра сохранена")
 		"quality","hints","motion":
 			match id:
@@ -193,7 +233,7 @@ func choose(id:String) -> void:
 				if game.new_game(): resume_game()
 				else: report(false,"")
 			elif page=="exit":
-				if not game.has_session or game.save(): game.get_tree().quit()
+				if not game.has_session or game.save(): game.finish_game()
 				else: report(false,"")
 
 func report(ok:bool, message:String) -> void:
@@ -245,6 +285,14 @@ func _draw() -> void:
 	line(top+54,TITLES[page],32,Color.WHITE)
 	match page:
 		"home": line(166,location,18,LIGHT)
+		"audio":
+			var y:=248
+			for bus in MIX_NAMES:
+				var level:int=game.sound.levels[bus]
+				line(y,"%s   %d%%"%[MIX_NAMES[bus],level],19,Color.WHITE)
+				draw_rect(Rect2(528,y+12,224,6),Color("304c69"))
+				draw_rect(Rect2(528,y+12,2.24*level,6),MINT)
+				y+=69
 		"settings": line(201,"Изменения применяются сразу",18,LIGHT)
 		"restart":
 			line(291,"Текущий прогресс и черновик моста",19,LIGHT)

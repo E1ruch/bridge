@@ -27,6 +27,7 @@ func run_all() -> void:
 
 func start(enter_game:=true,with_lesson:=false) -> void:
 	g=Game.new()
+	g.sound.playback_enabled=false # Accelerated simulation. Real playback runs in audio_test.gd.
 	g.save_path=slot
 	root.add_child(g)
 	g.set_process(false)

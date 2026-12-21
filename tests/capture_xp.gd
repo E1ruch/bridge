@@ -20,6 +20,7 @@ func capture() -> void:
 		fail("Cannot create "+folder)
 		return
 	var game := PreviewGame.new()
+	game.sound.playback_enabled=false
 	add_child(game)
 	game.set_process(false)
 	game.set_process_unhandled_input(false)

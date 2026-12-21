@@ -4,6 +4,7 @@ const Truss=preload("res://truss.gd")
 const SAVE="user://bridge_v1.json"
 const Progress=preload("res://progression.gd")
 var progress=Progress.new()
+var sound=preload("res://soundscape.gd").new()
 const Tutorial=preload("res://tutorial.gd")
 var lesson=Tutorial.new()
 const RoadEvents=preload("res://road_events.gd")
@@ -77,6 +78,7 @@ func apply_quality():
 func _ready():
 	get_tree().quit_on_go_back=false
 	testing="--test-game" in OS.get_cmdline_user_args()
+	add_child(sound)
 	add_child(camera)
 	camera.projection=Camera3D.PROJECTION_ORTHOGONAL
 	camera.size=19.125
@@ -308,7 +310,7 @@ func save() -> bool:
 		"lesson":lesson.active,"pending_xp":lesson.pending,
 		"version":3,"has_session":has_session,"progress":progress.snapshot(),"first_build":first_build,
 		"draft":t.snapshot() if mode=="edit" else {},"low_quality":low_quality,
-		"show_hints":show_hints,"ui_motion":ui_motion,
+		"audio":sound.snapshot(),"show_hints":show_hints,"ui_motion":ui_motion,
 		"money":money,"level":level,"unlocked":unlocked,"upgrades":upgrades,
 		"records":records,"time":int(Time.get_unix_time_from_system()),
 		"running":approved and mode!="broken" and not lesson.active
@@ -323,7 +325,7 @@ func new_game() -> bool:
 	var data={"version":3,"lesson":true,"progress":fresh.snapshot(),"first_build":true,
 		"records":{},"level":0,"unlocked":0,"money":1500,"upgrades":empty_upgrades,
 		"time":int(Time.get_unix_time_from_system()),"running":false,
-		"low_quality":low_quality,"show_hints":show_hints,"ui_motion":ui_motion}
+		"low_quality":low_quality,"audio":sound.snapshot(),"show_hints":show_hints,"ui_motion":ui_motion}
 	if save_blocked or (not testing and not write_slot(data)): return false
 	has_session=true
 	progress=fresh
@@ -388,6 +390,7 @@ func restore():
 	lesson.active=has_session and data.get("lesson",false)
 	if lesson.active: lesson.pending=int(data.get("pending_xp",0))
 	draft=data.get("draft",{})
+	sound.restore(data.get("audio",{}))
 	show_hints=data.get("show_hints",true)
 	ui_motion=data.get("ui_motion",true)
 	low_quality=data.get("low_quality",false)
@@ -534,6 +537,7 @@ func recovery_budget() -> int:
 
 func _process(dt):
 	if not hud: return
+	sound.advance(self,dt)
 	if hud.menu.visible:
 		if title_scene: title_scene.advance(dt)
 		return
@@ -579,6 +583,7 @@ func drive_step(dt:float) -> void:
 			if t.stable:
 				work.reset_pointer()
 				rebuild()
+				sound.cue("snap")
 				say("Балка сломалась. Нагрузка перешла на соседние балки")
 				save()
 				return
@@ -599,12 +604,14 @@ func drive_step(dt:float) -> void:
 		var slot:int=wheel.get_parent().get_meta("slot")
 		wheel.rotation.z-=signals.moved[slot]/wheel.position.y
 	for i in cars.size():
+		if signals.x[i]-signals.moved[i]< -15. and signals.x[i]>= -15.: sound.cue("joint")
 		if signals.x[i]-signals.moved[i]<15. and signals.x[i]>=15.:
 			signals.reputation=minf(100.,signals.reputation+2.)
 			approved=true
 			admitted=maxi(admitted,fleet[i])
 			reward=rate()
 			money+=reward
+			sound.cue("coin")
 			traffic+=1
 			popup=1.25
 			road_event.crossed(self,i)
@@ -619,6 +626,7 @@ func clear_failure():
 	splashed.clear()
 
 func begin_failure(values):
+	sound.cue("fall")
 	clear_failure()
 	if road_event.kind!="": road_event.reset()
 	mode="broken"
@@ -657,6 +665,7 @@ func advance_failure(dt):
 			if not splashed.has(bin_id) and absf(piece.position.x)<13:
 				splashed[bin_id]=true
 				valley.splash(piece.position.x)
+				sound.cue("splash")
 
 	if failure_time>=3.2:
 		edit()
@@ -690,6 +699,7 @@ func reset_cars():
 	rebuild()
 
 func action(id):
+	if id not in ["template","quick","upgrade","fix"]: sound.cue("tap")
 	if id=="pause":
 		hud.menu.open()
 		return
@@ -768,6 +778,7 @@ func action(id):
 				remember()
 				say("Не удалось сохранить. Монеты не списаны")
 				return
+			sound.cue("buy")
 			hud.xp.play(self,events,previous.xp)
 		"edit": edit()
 		"run":
@@ -883,6 +894,7 @@ func action(id):
 					return
 				money-=p
 				upgrades[idx]+=1
+				sound.cue("buy")
 				hud.shop.feedback(idx,0)
 				save()
 
@@ -1144,4 +1156,12 @@ func smoke():
 	check_workshop()
 	check_redundancy()
 	print("GAME PASS")
+	finish_game()
+
+func finish_game() -> void:
+	set_process(false)
+	sound.background=true
+	for player in sound.players.values(): player.stop()
+	# Let the audio thread release the last mix buffers before shutdown.
+	await get_tree().create_timer(.15).timeout
 	get_tree().quit()

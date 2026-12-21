@@ -17,6 +17,8 @@ var sky:Environment
 var rain:CPUParticles3D
 var town=[]
 var phase=0.0
+var storm_level:=0.
+var day_level:=1.
 const PALETTES=[
 	["92ad66","b58b69","346e60","759abd"],
 	["89a78a","827f83","345e60","708ba5"],
@@ -301,6 +303,8 @@ func render_time(clock:float,stage:int,editing:bool,solar_time:float,rain_level:
 	var cycle=fmod(clock,85)
 	var storm=smoothstep(66.,71.,cycle)*(1.-smoothstep(80.,85.,cycle))
 	storm=maxf(storm,maxf(rain_level,flood*.8))
+	day_level=daylight
+	storm_level=storm
 	var reflection=air.update_sky(solar_time,daylight,twilight,storm,editing)
 	water.material_override.set_shader_parameter("reflection",reflection)
 	water.material_override.set_shader_parameter("glow",twilight*(1.-storm))

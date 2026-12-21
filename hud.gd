@@ -345,6 +345,7 @@ func draw_event(event) -> void:
 
 # Draw only the new joints, even when a template adds dozens of beams.
 func placed(points:Array) -> void:
+	game.sound.cue("wood" if game.work.tool==0 else "weld")
 	welds.clear()
 	if not game.ui_motion: return
 	weld_time=0.

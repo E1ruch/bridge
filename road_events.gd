@@ -53,6 +53,7 @@ func available(g) -> Array:
 	return choices
 
 func warn(g,id:String) -> void:
+	g.sound.cue("alert")
 	kind=id
 	peak_crossings=0
 	remaining=WARNING
